@@ -9,10 +9,18 @@ Zharfa Research Center, but nothing in it is specific to that.
 
 ## Install
 
+This project keeps its own virtual environment rather than sharing one, since
+`bale-send` is meant to be run as a standalone command.
+
 ```bash
-uv pip install -e ".[dev]"
-cp .env.example .env   # then fill in BALE_API_KEY and BALE_BOT_ID
+uv venv .venv
+uv pip install -e ".[dev]" --python .venv
+source .venv/bin/activate   # do this in every new terminal before using bale-send
+cp .env.example .env        # then fill in BALE_API_KEY and BALE_BOT_ID
 ```
+
+Once activated, `bale-send` and `pytest` are on your `PATH` for that terminal
+session. Run `deactivate` to leave the venv.
 
 ## Use
 
