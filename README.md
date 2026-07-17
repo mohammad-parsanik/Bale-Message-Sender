@@ -9,18 +9,16 @@ Zharfa Research Center, but nothing in it is specific to that.
 
 ## Install
 
-This project keeps its own virtual environment rather than sharing one, since
-`bale-send` is meant to be run as a standalone command.
+No packaging, no console script, no per-project venv — install the
+dependencies into whichever Python you already use and run `run.py` directly:
 
 ```bash
-uv venv .venv
-uv pip install -e ".[dev]" --python .venv
-source .venv/bin/activate   # do this in every new terminal before using bale-send
-cp .env.example .env        # then fill in BALE_API_KEY and BALE_BOT_ID
+uv pip install pandas requests openpyxl python-dotenv   # add pytest ruff mypy pandas-stubs types-requests for dev
+cp .env.example .env   # then fill in BALE_API_KEY and BALE_BOT_ID
 ```
 
-Once activated, `bale-send` and `pytest` are on your `PATH` for that terminal
-session. Run `deactivate` to leave the venv.
+If you keep a shared venv across projects, point `--python` at it, e.g.
+`uv pip install ... --python ~/.venv`.
 
 ## Use
 
@@ -34,7 +32,7 @@ only use on a rerun you already tested).
 The default, and needs no credentials — nothing leaves the machine:
 
 ```bash
-bale-send --recipients data/list.xlsx --message "سلام"
+python run.py --recipients data/list.xlsx --message "سلام"
 ```
 
 It prints what it would send, plus a warning for every row it had to drop
@@ -47,7 +45,7 @@ Put your own number(s) in `.env` (see [Configuration](#configuration)), then
 send only to those, with the real image/attachment if there is one:
 
 ```bash
-bale-send --recipients data/list.xlsx --image data/photo.jpg --message-file data/caption.txt --test-only
+python run.py --recipients data/list.xlsx --image data/photo.jpg --message-file data/caption.txt --test-only
 ```
 
 This is a real send — it leaves the machine — but only to `BALE_TEST_NUMBERS`.
@@ -63,7 +61,7 @@ It repeats the test send, then asks you to type the recipient count before
 messaging everyone else:
 
 ```bash
-bale-send --recipients data/list.xlsx --image data/photo.jpg --message-file data/caption.txt --execute
+python run.py --recipients data/list.xlsx --image data/photo.jpg --message-file data/caption.txt --execute
 ```
 
 ### Per-recipient values
@@ -71,7 +69,7 @@ bale-send --recipients data/list.xlsx --image data/photo.jpg --message-file data
 Message text may contain `$placeholders` filled from spreadsheet columns:
 
 ```bash
-bale-send \
+python run.py \
   --recipients data/karname.xlsx \
   --phone-column "شماره تماس پدر" \
   --phone-column "شماره تماس مادر" \
@@ -88,7 +86,7 @@ where `messages/karname.txt` contains `... [از این نشانی]($link) ...`.
 sends it to everyone with `--message`/`--message-file` as its caption:
 
 ```bash
-bale-send \
+python run.py \
   --recipients data/list.xlsx \
   --image data/photo.jpg \
   --message "caption text" \
@@ -115,7 +113,7 @@ collide with the real run's resume state — you can rerun `--test-only` freely.
 
 ```bash
 # Skip the test batch entirely, e.g. resuming a run you already tested once.
-bale-send --recipients data/list.xlsx --image data/photo.jpg --message-file data/caption.txt --execute --skip-test
+python run.py --recipients data/list.xlsx --image data/photo.jpg --message-file data/caption.txt --execute --skip-test
 ```
 
 ## Options
@@ -186,6 +184,7 @@ mypy            # types
 ## Layout
 
 ```
+run.py           entry point: python run.py --help
 src/bale_message_sender/
   config.py      env-based settings
   client.py      Bale API calls, retries, rate limiting

@@ -24,7 +24,7 @@ def _setup_logging(log_file: Path) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="bale-send",
+        prog="run.py",
         description="Send a message to a list of Bale users by phone number.",
     )
     parser.add_argument("--recipients", type=Path, required=True, help="Spreadsheet of numbers")
