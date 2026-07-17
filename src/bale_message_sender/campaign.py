@@ -21,6 +21,9 @@ class Message:
 
     text: str
     attachment: Path | None = None
+    #: Filled in by run_campaign after the first upload, so a second call
+    #: (e.g. the test batch, then the real batch) doesn't re-upload the file.
+    _file_id: str | None = None
 
     def render(self, recipient: Recipient) -> str:
         if "$" not in self.text:
@@ -85,9 +88,10 @@ def run_campaign(
     """
     result = Result()
 
-    file_id: str | None = None
-    if message.attachment and not dry_run:
+    file_id = message._file_id
+    if message.attachment and not dry_run and file_id is None:
         file_id = client.upload_file(message.attachment)
+        message._file_id = file_id
         logger.info("uploaded %s -> file_id=%s", message.attachment.name, file_id)
 
     total = len(recipients)

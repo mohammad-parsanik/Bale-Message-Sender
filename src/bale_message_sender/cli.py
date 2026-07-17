@@ -9,8 +9,8 @@ from pathlib import Path
 
 from .campaign import Ledger, Message, run_campaign
 from .client import BaleClient
-from .config import ConfigError, load_settings
-from .recipients import load_recipients
+from .config import ConfigError, Settings, load_settings
+from .recipients import Recipient, load_recipients
 
 
 def _setup_logging(log_file: Path) -> None:
@@ -42,10 +42,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--message", help="Message text; may contain $placeholders")
+    source.add_argument(
+        "--message", help="Message text (the caption, if --attachment/--image is set)"
+    )
     source.add_argument("--message-file", type=Path, help="Read message text from a file")
 
-    parser.add_argument("--attachment", type=Path, help="File to upload and attach")
+    parser.add_argument(
+        "--attachment",
+        "--image",
+        dest="attachment",
+        type=Path,
+        help="Picture or file to upload and send with the message as its caption",
+    )
+    parser.add_argument(
+        "--skip-test",
+        action="store_true",
+        help="Skip the test-number sanity send configured via BALE_TEST_NUMBERS",
+    )
+    parser.add_argument(
+        "--test-only",
+        action="store_true",
+        help="Send only to BALE_TEST_NUMBERS, then stop (implies --execute)",
+    )
     parser.add_argument(
         "--ledger",
         type=Path,
@@ -67,7 +85,9 @@ def main(argv: list[str] | None = None) -> int:
     _setup_logging(args.log_file)
     log = logging.getLogger("bale_message_sender")
 
+    execute = args.execute or args.test_only
     text = args.message if args.message else args.message_file.read_text(encoding="utf-8")
+    message = Message(text=text, attachment=args.attachment)
 
     try:
         recipients, warnings = load_recipients(
@@ -97,17 +117,43 @@ def main(argv: list[str] | None = None) -> int:
         "%d recipients loaded, %d pending, mode=%s",
         len(recipients),
         len(pending),
-        "EXECUTE" if args.execute else "dry-run",
+        "EXECUTE" if execute else "dry-run",
     )
 
-    settings = None
-    if args.execute:
+    if execute:
         try:
             settings = load_settings()
         except ConfigError as exc:
             log.error("%s", exc)
             return 1
+    else:
+        # Dry runs must not require credentials.
+        settings = Settings(api_key="dry-run", bot_id=0)
 
+    client = BaleClient(settings)
+
+    if execute and settings.test_numbers and not args.skip_test:
+        test_recipients = [Recipient(phone=p) for p in settings.test_numbers]
+        log.info("sending test batch to %s", ", ".join(settings.test_numbers))
+        test_ledger = Ledger(args.ledger.parent / "test_ledger.jsonl")
+        test_result = run_campaign(client, test_recipients, message, test_ledger, dry_run=False)
+        log.info(
+            "test batch done: sent=%d failed=%d", test_result.sent, test_result.failed
+        )
+        if test_result.failed:
+            log.error("test send failed; fix the problem before sending to real recipients")
+            return 2
+        if args.test_only:
+            log.info("--test-only: stopping here")
+            return 0
+        if input("Test message looked right? Type 'yes' to continue: ").strip().lower() != "yes":
+            log.info("aborted after test batch")
+            return 1
+    elif args.test_only:
+        log.error("--test-only requires BALE_TEST_NUMBERS to be set in .env")
+        return 1
+
+    if execute and not args.test_only:
         print(f"\nAbout to send to {len(pending)} real recipients from bot {settings.bot_id}.")
         print(f"Message preview:\n---\n{text[:500]}\n---")
         if input(f"Type the recipient count ({len(pending)}) to confirm: ").strip() != str(
@@ -115,18 +161,11 @@ def main(argv: list[str] | None = None) -> int:
         ):
             log.info("aborted at confirmation prompt")
             return 1
-    else:
-        # Dry runs must not require credentials.
-        from .config import Settings
 
-        settings = Settings(api_key="dry-run", bot_id=0)
-
-    client = BaleClient(settings)
-    message = Message(text=text, attachment=args.attachment)
-    result = run_campaign(client, recipients, message, ledger, dry_run=not args.execute)
+    result = run_campaign(client, recipients, message, ledger, dry_run=not execute)
 
     log.info("done: sent=%d failed=%d skipped=%d", result.sent, result.failed, result.skipped)
-    if not args.execute:
+    if not execute:
         log.info("this was a DRY RUN — rerun with --execute to send for real")
     return 0 if result.failed == 0 else 2
 

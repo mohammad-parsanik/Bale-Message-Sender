@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 from dotenv import load_dotenv
 
+from .recipients import normalise_phone
+
 
 class ConfigError(RuntimeError):
     """Raised when required configuration is missing or malformed."""
@@ -21,6 +23,8 @@ class Settings:
     max_retries: int = 3
     retry_delay: float = 5.0
     request_timeout: float = 30.0
+    #: Numbers a real send always goes to first, as a sanity check. See BALE_TEST_NUMBERS.
+    test_numbers: tuple[str, ...] = ()
 
     @property
     def send_url(self) -> str:
@@ -48,6 +52,19 @@ def _number(name: str, default: float) -> float:
         raise ConfigError(f"{name} must be numeric, got {raw!r}") from exc
 
 
+def _test_numbers(name: str) -> tuple[str, ...]:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return ()
+    numbers = []
+    for chunk in raw.split(","):
+        phone = normalise_phone(chunk.strip())
+        if phone is None:
+            raise ConfigError(f"{name}: {chunk.strip()!r} is not a valid phone number")
+        numbers.append(phone)
+    return tuple(numbers)
+
+
 def load_settings() -> Settings:
     load_dotenv()
 
@@ -65,4 +82,5 @@ def load_settings() -> Settings:
         max_retries=int(_number("BALE_MAX_RETRIES", 3)),
         retry_delay=_number("BALE_RETRY_DELAY", 5.0),
         request_timeout=_number("BALE_REQUEST_TIMEOUT", 30.0),
+        test_numbers=_test_numbers("BALE_TEST_NUMBERS"),
     )

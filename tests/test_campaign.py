@@ -69,3 +69,14 @@ def test_failures_are_recorded_and_do_not_stop_the_run(tmp_path, people):
     # The failed number is not marked done, so a rerun retries only that one.
     assert "989120000001" not in Ledger(path)
     assert "989120000002" in Ledger(path)
+
+
+def test_attachment_is_uploaded_once_across_a_test_batch_and_the_real_batch(tmp_path, people):
+    client = FakeClient()
+    message = Message("caption", attachment=tmp_path / "pic.jpg")
+
+    test_recipient = [Recipient("989370000000")]
+    run_campaign(client, test_recipient, message, Ledger(tmp_path / "test.jsonl"), dry_run=False)
+    run_campaign(client, people, message, Ledger(tmp_path / "main.jsonl"), dry_run=False)
+
+    assert client.uploads == 1

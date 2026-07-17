@@ -32,7 +32,9 @@ When the dry run looks right, add `--execute`:
 bale-send --recipients data/list.xlsx --message "سلام" --execute
 ```
 
-`--execute` prompts you to type the recipient count before anything is sent.
+`--execute` first sends to the numbers in `BALE_TEST_NUMBERS` (see
+[Configuration](#configuration)), then prompts you to type the recipient count
+before the real batch goes out.
 
 ### Per-recipient values
 
@@ -50,11 +52,43 @@ bale-send \
 
 where `messages/karname.txt` contains `... [از این نشانی]($link) ...`.
 
-### Attachments
+### Images and other attachments
 
-`--attachment path/to/file.jpg` uploads the file once and attaches it to every
-message. The same file goes to everyone; per-recipient files aren't supported —
-send a per-recipient `$link` instead.
+`--attachment path/to/photo.jpg` (alias `--image`) uploads the file once and
+sends it to everyone with `--message`/`--message-file` as its caption:
+
+```bash
+bale-send \
+  --recipients data/list.xlsx \
+  --image data/photo.jpg \
+  --message "caption text" \
+  --execute
+```
+
+The same file goes to everyone; per-recipient files aren't supported — send a
+per-recipient `$link` instead.
+
+### Test-number sanity check
+
+Before any real batch, a run with `--execute` sends the same message (image
+included) to the numbers in `BALE_TEST_NUMBERS` first, so you can check it
+looks right on an actual phone before 2000 people see it. You're then asked to
+type `yes` to continue to the real recipients.
+
+```bash
+# Send to the test numbers only, then stop — for dialing in a new message.
+bale-send --recipients data/list.xlsx --image data/photo.jpg --message "caption" --test-only
+
+# Real run: test batch first, then (after you confirm) everyone else.
+bale-send --recipients data/list.xlsx --image data/photo.jpg --message "caption" --execute
+
+# Skip the test batch, e.g. when resuming a run you already tested.
+bale-send --recipients data/list.xlsx --image data/photo.jpg --message "caption" --execute --skip-test
+```
+
+Test sends are tracked in their own ledger (`test_ledger.jsonl` next to the
+main one) so they never count against or collide with the real run's resume
+state.
 
 ## Options
 
@@ -63,8 +97,10 @@ send a per-recipient `$link` instead.
 | `--recipients` | Spreadsheet to read (required) |
 | `--phone-column` | Column of numbers; repeatable. Auto-detected if omitted |
 | `--field-column` | Column exposed to the template as `$name`; repeatable |
-| `--message` / `--message-file` | Message text (one is required) |
-| `--attachment` | File to upload and attach |
+| `--message` / `--message-file` | Message text, or caption if `--attachment` is set (one required) |
+| `--attachment` / `--image` | File or picture to upload and send |
+| `--test-only` | Send only to `BALE_TEST_NUMBERS`, then stop |
+| `--skip-test` | Skip the test-number sanity send |
 | `--limit N` | Only process the first N recipients |
 | `--ledger` | Resume ledger path (default `logs/ledger.jsonl`) |
 | `--execute` | Actually send; without it, dry run |
@@ -99,6 +135,7 @@ must never be committed.
 | `BALE_MAX_RETRIES` | `3` | Attempts per request |
 | `BALE_RETRY_DELAY` | `5` | Base backoff seconds (linear) |
 | `BALE_REQUEST_TIMEOUT` | `30` | Per-request timeout |
+| `BALE_TEST_NUMBERS` | — | Comma-separated numbers messaged first on every `--execute` run |
 
 ## Handling recipient data
 
