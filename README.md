@@ -16,7 +16,14 @@ cp .env.example .env   # then fill in BALE_API_KEY and BALE_BOT_ID
 
 ## Use
 
-Dry run first — this is the default, and it needs no credentials:
+Sending to real people goes through three steps, in order: dry run, test
+numbers, real batch. There's no way to skip straight to the real batch without
+also sending to the test numbers first (short of `--skip-test`, which you'd
+only use on a rerun you already tested).
+
+### 1. Dry run
+
+The default, and needs no credentials — nothing leaves the machine:
 
 ```bash
 bale-send --recipients data/list.xlsx --message "سلام"
@@ -24,17 +31,32 @@ bale-send --recipients data/list.xlsx --message "سلام"
 
 It prints what it would send, plus a warning for every row it had to drop
 (blank cells, malformed numbers, duplicates). Read those warnings before you
-commit to a real run.
+move on.
 
-When the dry run looks right, add `--execute`:
+### 2. Test numbers
+
+Put your own number(s) in `.env` (see [Configuration](#configuration)), then
+send only to those, with the real image/attachment if there is one:
 
 ```bash
-bale-send --recipients data/list.xlsx --message "سلام" --execute
+bale-send --recipients data/list.xlsx --image data/photo.jpg --message-file data/caption.txt --test-only
 ```
 
-`--execute` first sends to the numbers in `BALE_TEST_NUMBERS` (see
-[Configuration](#configuration)), then prompts you to type the recipient count
-before the real batch goes out.
+This is a real send — it leaves the machine — but only to `BALE_TEST_NUMBERS`.
+Check your phone: does the caption render correctly, right-to-left text and
+links included, image not cropped oddly? Rerun step 2 as many times as you
+need after editing the message or image; nothing is sent to real recipients
+yet.
+
+### 3. Real batch
+
+Once the test message looks right, add `--execute` in place of `--test-only`.
+It repeats the test send, then asks you to type the recipient count before
+messaging everyone else:
+
+```bash
+bale-send --recipients data/list.xlsx --image data/photo.jpg --message-file data/caption.txt --execute
+```
 
 ### Per-recipient values
 
@@ -68,27 +90,25 @@ bale-send \
 The same file goes to everyone; per-recipient files aren't supported — send a
 per-recipient `$link` instead.
 
-### Test-number sanity check
+### Test-number sanity check, in more detail
 
-Before any real batch, a run with `--execute` sends the same message (image
-included) to the numbers in `BALE_TEST_NUMBERS` first, so you can check it
-looks right on an actual phone before 2000 people see it. You're then asked to
-type `yes` to continue to the real recipients.
+`BALE_TEST_NUMBERS` can hold one number or several, comma-separated — useful
+if more than one person should eyeball the message before it goes out:
 
 ```bash
-# Send to the test numbers only, then stop — for dialing in a new message.
-bale-send --recipients data/list.xlsx --image data/photo.jpg --message "caption" --test-only
-
-# Real run: test batch first, then (after you confirm) everyone else.
-bale-send --recipients data/list.xlsx --image data/photo.jpg --message "caption" --execute
-
-# Skip the test batch, e.g. when resuming a run you already tested.
-bale-send --recipients data/list.xlsx --image data/photo.jpg --message "caption" --execute --skip-test
+# .env
+BALE_TEST_NUMBERS=+989371889427, 09120000000, 989350000000
 ```
 
-Test sends are tracked in their own ledger (`test_ledger.jsonl` next to the
-main one) so they never count against or collide with the real run's resume
-state.
+Every number listed gets the message when `--test-only` or `--execute` runs
+(unless `--skip-test` is passed). Test sends are tracked in their own ledger
+(`test_ledger.jsonl`, next to the main one) so they never count against or
+collide with the real run's resume state — you can rerun `--test-only` freely.
+
+```bash
+# Skip the test batch entirely, e.g. resuming a run you already tested once.
+bale-send --recipients data/list.xlsx --image data/photo.jpg --message-file data/caption.txt --execute --skip-test
+```
 
 ## Options
 
