@@ -1,0 +1,71 @@
+import pytest
+
+from bale_message_sender.campaign import Ledger, Message, run_campaign
+from bale_message_sender.client import BaleError
+from bale_message_sender.recipients import Recipient
+
+
+class FakeClient:
+    def __init__(self, fail_on: set[str] | None = None):
+        self.sent: list[tuple[str, str]] = []
+        self.uploads = 0
+        self._fail_on = fail_on or set()
+
+    def upload_file(self, path):
+        self.uploads += 1
+        return "file-1"
+
+    def send_message(self, phone, text, file_id=None):
+        if phone in self._fail_on:
+            raise BaleError("rejected")
+        self.sent.append((phone, text))
+        return "msg-1"
+
+
+@pytest.fixture
+def people():
+    return [Recipient("989120000001", {"link": "one"}), Recipient("989120000002", {"link": "two"})]
+
+
+def test_dry_run_sends_nothing(tmp_path, people):
+    client = FakeClient()
+    result = run_campaign(
+        client, people, Message("hi"), Ledger(tmp_path / "l.jsonl"), dry_run=True
+    )
+    assert client.sent == []
+    assert result.sent == 2
+
+
+def test_execute_renders_per_recipient_fields(tmp_path, people):
+    client = FakeClient()
+    run_campaign(
+        client, people, Message("get it at $link"), Ledger(tmp_path / "l.jsonl"), dry_run=False
+    )
+    assert client.sent == [
+        ("989120000001", "get it at one"),
+        ("989120000002", "get it at two"),
+    ]
+
+
+def test_ledger_prevents_double_send(tmp_path, people):
+    path = tmp_path / "l.jsonl"
+    first = FakeClient()
+    run_campaign(first, people, Message("hi"), Ledger(path), dry_run=False)
+
+    second = FakeClient()
+    result = run_campaign(second, people, Message("hi"), Ledger(path), dry_run=False)
+
+    assert second.sent == []
+    assert result.skipped == 2
+
+
+def test_failures_are_recorded_and_do_not_stop_the_run(tmp_path, people):
+    path = tmp_path / "l.jsonl"
+    client = FakeClient(fail_on={"989120000001"})
+    result = run_campaign(client, people, Message("hi"), Ledger(path), dry_run=False)
+
+    assert result.sent == 1
+    assert result.failed == 1
+    # The failed number is not marked done, so a rerun retries only that one.
+    assert "989120000001" not in Ledger(path)
+    assert "989120000002" in Ledger(path)
