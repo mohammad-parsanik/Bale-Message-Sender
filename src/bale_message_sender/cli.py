@@ -135,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
     if execute and settings.test_numbers and not args.skip_test:
         test_recipients = [Recipient(phone=p) for p in settings.test_numbers]
         log.info("sending test batch to %s", ", ".join(settings.test_numbers))
-        test_ledger = Ledger(args.ledger.parent / "test_ledger.jsonl")
+        test_ledger = Ledger(args.ledger.parent / "test_ledger.jsonl", resume=False)
         test_result = run_campaign(client, test_recipients, message, test_ledger, dry_run=False)
         log.info(
             "test batch done: sent=%d failed=%d", test_result.sent, test_result.failed

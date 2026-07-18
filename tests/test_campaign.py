@@ -71,6 +71,23 @@ def test_failures_are_recorded_and_do_not_stop_the_run(tmp_path, people):
     assert "989120000002" in Ledger(path)
 
 
+def test_resume_false_resends_despite_prior_ledger_entries(tmp_path):
+    path = tmp_path / "test.jsonl"
+    tester = [Recipient("989370000000")]
+
+    first = FakeClient()
+    run_campaign(first, tester, Message("v1"), Ledger(path, resume=False), dry_run=False)
+
+    # Re-testing after editing the message must send again, not skip silently
+    # because the number is already recorded from the previous test send.
+    second = FakeClient()
+    result = run_campaign(second, tester, Message("v2"), Ledger(path, resume=False), dry_run=False)
+
+    assert second.sent == [("989370000000", "v2")]
+    assert result.sent == 1
+    assert result.skipped == 0
+
+
 def test_attachment_is_uploaded_once_across_a_test_batch_and_the_real_batch(tmp_path, people):
     client = FakeClient()
     message = Message("caption", attachment=tmp_path / "pic.jpg")

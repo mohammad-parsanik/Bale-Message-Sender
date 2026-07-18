@@ -43,10 +43,14 @@ class Ledger:
     double-sending. This is the safety net for interrupted 2000-recipient runs.
     """
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, resume: bool = True) -> None:
+        """``resume=False`` still appends to ``path`` but never skips a
+        recipient because of what's already in it — for the test-number
+        batch, which should resend every time, not just once ever.
+        """
         self._path = path
         self._done: set[str] = set()
-        if path.exists():
+        if resume and path.exists():
             for line in path.read_text(encoding="utf-8").splitlines():
                 if not line.strip():
                     continue
