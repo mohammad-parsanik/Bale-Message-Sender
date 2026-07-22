@@ -361,6 +361,10 @@ def get_events(run_id: int, request: Request, since: int = 0) -> list[EventOut]:
 class ResultRowOut(BaseModel):
     phone: str
     status: str
+    #: The Bale API's human-readable reason (e.g. "phone number is not bale
+    #: user"), or None for successes and non-API failures. Prefer this over
+    #: ``detail`` for display; ``detail`` is the raw error text for debugging.
+    error_description: str | None
     detail: str
     at: str
 
@@ -375,7 +379,13 @@ def get_results(
         query = query.where(RunResult.status == status)
     rows = db.execute(query.order_by(RunResult.id)).scalars()
     return [
-        ResultRowOut(phone=r.phone, status=r.status, detail=r.detail, at=r.at.isoformat())
+        ResultRowOut(
+            phone=r.phone,
+            status=r.status,
+            error_description=r.error_description,
+            detail=r.detail,
+            at=r.at.isoformat(),
+        )
         for r in rows
     ]
 

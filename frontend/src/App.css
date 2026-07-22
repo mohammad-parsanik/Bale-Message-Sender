@@ -108,6 +108,21 @@
   gap: 20px;
 }
 
+.link-button {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  border: none;
+  text-decoration: underline;
+}
+
 textarea {
   font: inherit;
   border-radius: 6px;

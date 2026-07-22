@@ -111,6 +111,16 @@ def test_error_summary_groups_by_code(client: TestClient, monkeypatch) -> None:
     assert "not bale user" in by_code[17]["description"]
 
 
+def test_results_expose_friendly_error_description(client: TestClient, monkeypatch) -> None:
+    monkeypatch.setattr(BaleClient, "send_message", _mixed_send)
+    list_id = _make_list(client, ["09123456781", "09123456782"])
+    status = _run_to_completion(client, list_id)
+
+    results = {r["phone"]: r for r in client.get(f"/api/runs/{status['id']}/results").json()}
+    assert results["989123456781"]["error_description"] is None  # sent OK
+    assert results["989123456782"]["error_description"] == "phone number is not bale user"
+
+
 def test_retry_scopes_to_matching_error_codes(client: TestClient, monkeypatch) -> None:
     monkeypatch.setattr(BaleClient, "send_message", _mixed_send)
     list_id = _make_list(client, ["09123456781", "09123456782", "09123456783"])

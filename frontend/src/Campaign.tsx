@@ -463,12 +463,18 @@ function RunStep({ run, setRun }: { run: Run; setRun: (r: Run) => void }) {
       const lastId = events.length ? events[events.length - 1].id : 0
       const newEvents = await api.getEvents(run.id, lastId)
       if (newEvents.length) setEvents((prev) => [...prev, ...newEvents])
-      if (updated.status !== 'running') {
-        clearInterval(interval)
-        api.getResults(run.id).then(setResults)
-      }
+      if (updated.status !== 'running') clearInterval(interval)
     }, 1000)
     return () => clearInterval(interval)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [run.status, run.id])
+
+  // Load the results whenever the run is finished and we don't have them yet —
+  // covers both the live running→done transition and re-viewing a done run.
+  useEffect(() => {
+    if ((run.status === 'done' || run.status === 'failed') && results === null) {
+      api.getResults(run.id).then(setResults)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run.status, run.id])
 
@@ -534,11 +540,16 @@ function RunStep({ run, setRun }: { run: Run; setRun: (r: Run) => void }) {
         <div className="hint">
           Dry run: {dryResult.sent} would send, {dryResult.skipped} skipped.
           {dryResult.preview.length > 0 && (
-            <ul>
-              {dryResult.preview.map((p, i) => (
-                <li key={i}>{p}</li>
-              ))}
-            </ul>
+            <>
+              {dryResult.sent > dryResult.preview.length && (
+                <div>Preview of the first {dryResult.preview.length}:</div>
+              )}
+              <ul>
+                {dryResult.preview.map((p, i) => (
+                  <li key={i}>{p}</li>
+                ))}
+              </ul>
+            </>
           )}
         </div>
       )}
@@ -597,13 +608,15 @@ function RunStep({ run, setRun }: { run: Run; setRun: (r: Run) => void }) {
           </p>
           {results && results.some((r) => r.status === 'failed') && (
             <details>
-              <summary>Failed numbers</summary>
+              <summary>
+                Failed numbers ({results.filter((r) => r.status === 'failed').length})
+              </summary>
               <ul>
                 {results
                   .filter((r) => r.status === 'failed')
                   .map((r) => (
                     <li key={r.phone} className="hint">
-                      {r.phone}: {r.detail}
+                      {r.phone}: {r.error_description ?? r.detail}
                     </li>
                   ))}
               </ul>
@@ -621,11 +634,25 @@ export default function Campaign() {
   const [list, setList] = useState<RecipientList | null>(null)
   const [run, setRun] = useState<Run | null>(null)
 
+  const startOver = () => {
+    setFiles([])
+    setList(null)
+    setRun(null)
+  }
+
   return (
     <div className="campaign">
-      <FileUploadStep files={files} setFiles={setFiles} onListCreated={setList} />
+      {(list || run) && (
+        <button className="link-button" onClick={startOver}>
+          ← Start a new campaign
+        </button>
+      )}
+      {/* Linear flow: once a list is chosen the upload/reuse step is hidden so
+          the only way back is Start over — avoids a stale "Build list" action
+          silently replacing the list behind an already-created run. */}
+      {!list && <FileUploadStep files={files} setFiles={setFiles} onListCreated={setList} />}
       {!list && <ReuseListPanel onListChosen={setList} />}
-      {list && !run && <ListPreview list={list} />}
+      {list && <ListPreview list={list} />}
       {list && !run && <ComposeStep list={list} onRunCreated={setRun} />}
       {run && <RunStep key={run.id} run={run} setRun={setRun} />}
     </div>

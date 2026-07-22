@@ -141,6 +141,7 @@ export interface RunEvent {
 export interface ResultRow {
   phone: string
   status: string
+  error_description: string | null
   detail: string
   at: string
 }
