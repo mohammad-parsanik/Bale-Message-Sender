@@ -64,6 +64,22 @@ def test_load_deduplicates_and_warns(tmp_path):
     assert any("duplicate" in w for w in warnings)
 
 
+def test_load_with_dedupe_false_keeps_repeated_numbers(tmp_path):
+    path = tmp_path / "list.xlsx"
+    pd.DataFrame(
+        {
+            "phone1": ["989123456789", "989123456789"],
+            "file": ["a.jpg", "b.jpg"],
+        }
+    ).to_excel(path, index=False)
+
+    recipients, warnings = load_recipients(path, ["phone1"], ["file"], dedupe=False)
+
+    assert [r.phone for r in recipients] == ["989123456789", "989123456789"]
+    assert [r.fields["file"] for r in recipients] == ["a.jpg", "b.jpg"]
+    assert not any("duplicate" in w for w in warnings)
+
+
 def test_load_rejects_unknown_column(tmp_path):
     path = tmp_path / "list.xlsx"
     pd.DataFrame({"phone1": ["989123456789"]}).to_excel(path, index=False)

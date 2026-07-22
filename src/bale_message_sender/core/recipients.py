@@ -62,12 +62,17 @@ def load_recipients(
     path: Path,
     phone_columns: list[str] | None = None,
     field_columns: list[str] | None = None,
+    dedupe: bool = True,
 ) -> tuple[list[Recipient], list[str]]:
-    """Read a spreadsheet into deduplicated recipients.
+    """Read a spreadsheet into recipients.
 
     Every value in ``phone_columns`` becomes its own recipient, carrying the
     row's ``field_columns`` along for templating. Returns the recipients plus a
     list of human-readable warnings about rows that were dropped.
+
+    ``dedupe=False`` keeps every occurrence of a phone number instead of
+    skipping repeats — for specialized-mode sends, where the same number can
+    legitimately appear more than once, each with its own per-recipient file.
     """
     df = pd.read_excel(path, dtype=object)
     warnings: list[str] = []
@@ -96,10 +101,11 @@ def load_recipients(
                 if not pd.isna(row[column]):
                     warnings.append(f"row {index + 2}, {column}: unusable value {row[column]!r}")
                 continue
-            if phone in seen:
-                warnings.append(f"row {index + 2}, {column}: duplicate {phone}, skipped")
-                continue
-            seen.add(phone)
+            if dedupe:
+                if phone in seen:
+                    warnings.append(f"row {index + 2}, {column}: duplicate {phone}, skipped")
+                    continue
+                seen.add(phone)
             recipients.append(Recipient(phone=phone, fields=row_fields))
 
     return recipients, warnings

@@ -112,6 +112,11 @@ secret/session+encryption key via env, volume for `app.db` + `uploads/` + `logs/
   - Live progress uses 1s client-side polling of `GET /runs/{id}` + `GET /runs/{id}/events?since=` rather than SSE — same persisted-events guarantee, simpler and more robust behind proxies/tests. Revisit only if polling proves too coarse.
   - "Report" here is the in-UI results view (counts + failed list); a downloadable file is still Phase 3 ("downloadable reports").
   - Reuse-last-list is still Phase 3 — deliberately not stubbed in Phase 1's UI.
-- **Phase 2** — Specialized mode: per-column types, ZIP/RAR bundles, filename→file_id cache, pre-flight validation, per-recipient preview.
+- **Phase 2** — ✅ done. Specialized mode: per-column types, ZIP/RAR bundles, filename→file_id cache, pre-flight validation, per-recipient preview.
+  - Column types simplified to one "attachment" type rather than separate image/file — Bale's `send_message` only ever takes one `file_id`, no type distinction, so splitting them would be a fake distinction with no behavioral difference.
+  - One attachment column per run, by construction (Bale sends one file per message). A list can register several attachment columns from upload; Compose picks exactly one plus its matching bundle. Multiple attachment columns → separate runs, not a multi-file message.
+  - `core.campaign.Message` gained `attachment_resolver` (per-recipient) alongside the existing fixed `attachment`, and its upload cache moved from a single `_file_id` to a path-keyed `_file_ids` dict — a strict generalization, existing CLI/standard-mode behavior and tests unchanged (verified: same 6 core tests pass unmodified).
+  - The upload cache is scoped per network operation (one dry-run/test/execute call), not across a run's whole lifecycle — test-send and execute build fresh `Message` instances, so a file shared by two recipients uploads once per call, not once ever. Confirmed by test.
+  - RAR support (`unar`, bundled since Phase 0's Dockerfile) is structurally verified — binary present in the image, code path exercised for the "not installed" error locally — but not exercised against a real `.rar` fixture; no `rar`-creation tool was available to generate one. ZIP is fully tested (unit + browser + Docker) and remains the documented primary format.
 - **Phase 3** — Retry-by-error, reuse-last-list, downloadable reports, log retention.
 - **Phase 4** — Hardening: PII retention/cleanup, secret handling, docs, tests.

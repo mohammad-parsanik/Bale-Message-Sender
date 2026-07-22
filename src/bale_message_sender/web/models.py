@@ -1,10 +1,13 @@
 """Database models.
 
-Phase 0 shipped ``users``, ``app_settings``, ``test_numbers``. Phase 1 adds
+Phase 0 shipped ``users``, ``app_settings``, ``test_numbers``. Phase 1 added
 the standard-mode campaign flow: uploaded spreadsheets/attachments
 (``assets``), merged recipient lists (``lists``/``list_rows``), and sends
-(``runs``/``run_results``/``run_events``). See PLAN.md for the full schema;
-specialized-mode columns (image/file bundles) land in Phase 2.
+(``runs``/``run_results``/``run_events``). Phase 2 adds specialized mode:
+``assets`` gains a ``"bundle"`` kind (an extracted zip/rar of per-recipient
+files), ``lists`` records which of its columns hold per-recipient filenames,
+and ``runs`` records which column + bundle a specialized send uses. See
+PLAN.md for the full schema.
 """
 
 from __future__ import annotations
@@ -63,7 +66,7 @@ class Asset(Base):
     __tablename__ = "assets"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    kind: Mapped[str] = mapped_column(String(20))  # "excel" | "attachment"
+    kind: Mapped[str] = mapped_column(String(20))  # "excel" | "attachment" | "bundle"
     original_name: Mapped[str] = mapped_column(String(255))
     stored_path: Mapped[str] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
@@ -79,6 +82,9 @@ class RecipientList(Base):
     mode: Mapped[str] = mapped_column(String(20), default="standard")  # "standard" | "specialized"
     row_count: Mapped[int] = mapped_column(default=0)
     warnings: Mapped[list] = mapped_column(JSON, default=list)
+    #: Column names holding a per-recipient filename (specialized mode only).
+    #: A run picks one of these and matches it to an uploaded bundle.
+    attachment_columns: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
@@ -102,7 +108,13 @@ class Run(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     list_id: Mapped[int] = mapped_column(ForeignKey("lists.id"))
     text: Mapped[str] = mapped_column(String)
+    #: Standard mode: one shared file for every recipient.
     attachment_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id"), nullable=True)
+    #: Specialized mode (mutually exclusive with attachment_asset_id): the
+    #: list column holding each recipient's filename, resolved against
+    #: bundle_asset_id (an Asset of kind "bundle").
+    attachment_column: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    bundle_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id"), nullable=True)
     #: draft -> dry_run_done -> test_done -> running -> done | failed
     status: Mapped[str] = mapped_column(String(20), default="draft")
     sent_count: Mapped[int] = mapped_column(default=0)

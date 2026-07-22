@@ -71,19 +71,23 @@ export interface SourceSpec {
   asset_id: number
   phone_columns: string[]
   field_columns: string[]
+  attachment_columns: string[]
 }
 
 export interface RecipientList {
   id: number
   name: string
+  mode: string
   row_count: number
   created_at: string
   warnings: string[]
+  attachment_columns: string[]
 }
 
 export interface ListSummary {
   id: number
   name: string
+  mode: string
   row_count: number
   created_at: string
 }
@@ -91,6 +95,13 @@ export interface ListSummary {
 export interface ListRow {
   phone: string
   fields: Record<string, string>
+}
+
+export interface BundleUpload {
+  asset_id: number
+  filename: string
+  file_count: number
+  files: string[]
 }
 
 export interface Run {
@@ -102,6 +113,7 @@ export interface Run {
   failed_count: number
   skipped_count: number
   recipient_count: number
+  attachment_column: string | null
 }
 
 export interface SendResult {
@@ -142,16 +154,21 @@ export const api = {
 
   uploadExcel: (file: File) => upload<ExcelUpload>('/api/uploads/excel', file),
   uploadAttachment: (file: File) => upload<AttachmentUpload>('/api/uploads/attachment', file),
+  uploadBundle: (file: File) => upload<BundleUpload>('/api/uploads/bundle', file),
 
   createList: (name: string, sources: SourceSpec[]) =>
     request<RecipientList>('/api/lists', { method: 'POST', body: JSON.stringify({ name, sources }) }),
   listLists: () => request<ListSummary[]>('/api/lists'),
   getListRows: (id: number) => request<ListRow[]>(`/api/lists/${id}/rows`),
 
-  createRun: (list_id: number, text: string, attachment_asset_id?: number) =>
+  createRun: (
+    list_id: number,
+    text: string,
+    attachment: { attachment_asset_id?: number; attachment_column?: string; bundle_asset_id?: number } = {}
+  ) =>
     request<Run>('/api/runs', {
       method: 'POST',
-      body: JSON.stringify({ list_id, text, attachment_asset_id }),
+      body: JSON.stringify({ list_id, text, ...attachment }),
     }),
   getRun: (id: number) => request<Run>(`/api/runs/${id}`),
   dryRun: (id: number) => request<SendResult>(`/api/runs/${id}/dry-run`, { method: 'POST' }),

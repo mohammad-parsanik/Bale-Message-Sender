@@ -11,32 +11,18 @@ from __future__ import annotations
 import logging
 import threading
 from datetime import UTC, datetime
-from pathlib import Path
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from ..core.campaign import Message, run_campaign
+from ..core.campaign import run_campaign
 from ..core.client import BaleClient
-from ..core.recipients import Recipient
 from .bale_settings import load_core_settings
 from .config import WebConfig
 from .ledger import DbLedger, capture_logs
-from .models import Asset, ListRow, Run
+from .message_builder import build_message, load_run_recipients
+from .models import Run
 
 logger = logging.getLogger(__name__)
-
-
-def load_run_recipients(db: Session, run: Run) -> list[Recipient]:
-    rows = db.execute(select(ListRow).where(ListRow.list_id == run.list_id)).scalars()
-    return [Recipient(phone=row.phone, fields=row.fields) for row in rows]
-
-
-def resolve_attachment(db: Session, run: Run) -> Path | None:
-    if run.attachment_asset_id is None:
-        return None
-    asset = db.get(Asset, run.attachment_asset_id)
-    return Path(asset.stored_path) if asset else None
 
 
 class RunAlreadyActive(RuntimeError):
@@ -80,7 +66,7 @@ class RunManager:
             settings = load_core_settings(db, self._web_config)
             client = BaleClient(settings)
             recipients = load_run_recipients(db, run)
-            message = Message(text=run.text, attachment=resolve_attachment(db, run))
+            message = build_message(db, run)
             ledger = DbLedger(db, run_id, batch="real", resume=True)
 
             result = run_campaign(client, recipients, message, ledger, dry_run=False)

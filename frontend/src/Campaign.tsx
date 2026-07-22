@@ -3,6 +3,7 @@ import {
   api,
   ApiError,
   type AttachmentUpload,
+  type BundleUpload,
   type ExcelUpload,
   type RecipientList,
   type ResultRow,
@@ -11,7 +12,7 @@ import {
   type SendResult,
 } from './api'
 
-type ColumnType = 'ignore' | 'phone' | 'field'
+type ColumnType = 'ignore' | 'phone' | 'field' | 'attachment'
 
 interface UploadedFile extends ExcelUpload {
   colTypes: Record<string, ColumnType>
@@ -72,10 +73,15 @@ function FileUploadStep({
     setBusy(true)
     setError(null)
     try {
+      const columnsOfType = (f: UploadedFile, type: ColumnType) =>
+        Object.entries(f.colTypes)
+          .filter(([, t]) => t === type)
+          .map(([n]) => n)
       const sources = files.map((f) => ({
         asset_id: f.asset_id,
-        phone_columns: Object.entries(f.colTypes).filter(([, t]) => t === 'phone').map(([n]) => n),
-        field_columns: Object.entries(f.colTypes).filter(([, t]) => t === 'field').map(([n]) => n),
+        phone_columns: columnsOfType(f, 'phone'),
+        field_columns: columnsOfType(f, 'field'),
+        attachment_columns: columnsOfType(f, 'attachment'),
       }))
       const name = files.map((f) => f.filename).join(' + ')
       const list = await api.createList(name, sources)
@@ -91,8 +97,10 @@ function FileUploadStep({
     <section className="panel">
       <h2>1. Recipients</h2>
       <p className="hint">
-        Upload one or more spreadsheets. They're merged and deduplicated into one list. Tag each
-        column as a phone number, a template field ($name, usable in the message), or ignore it.
+        Upload one or more spreadsheets. Tag each column as a phone number, a template field
+        ($name, usable in the message), a per-recipient attachment filename, or ignore it. Tagging
+        any column as an attachment switches this list to specialized mode — numbers are then kept
+        even if they repeat, since each row can carry its own file.
       </p>
       <input
         ref={inputRef}
@@ -129,6 +137,7 @@ function FileUploadStep({
                       <option value="ignore">Ignore</option>
                       <option value="phone">Phone number</option>
                       <option value="field">Template field ($name)</option>
+                      <option value="attachment">Attachment filename (image/file)</option>
                     </select>
                   </td>
                 </tr>
@@ -154,7 +163,17 @@ function ListPreview({ list }: { list: RecipientList }) {
   return (
     <section className="panel">
       <h2>List ready: {list.name}</h2>
-      <p>{list.row_count} recipients.</p>
+      <p>
+        {list.row_count} recipients
+        {list.mode === 'specialized' && (
+          <>
+            {' '}
+            · specialized mode, attachment columns:{' '}
+            {list.attachment_columns.join(', ')}
+          </>
+        )}
+        .
+      </p>
       {list.warnings.length > 0 && (
         <details>
           <summary>{list.warnings.length} warnings (dropped or duplicate rows)</summary>
@@ -171,6 +190,8 @@ function ListPreview({ list }: { list: RecipientList }) {
   )
 }
 
+type AttachmentMode = 'none' | 'shared' | 'specialized'
+
 function ComposeStep({
   list,
   onRunCreated,
@@ -179,15 +200,32 @@ function ComposeStep({
   onRunCreated: (run: Run) => void
 }) {
   const [text, setText] = useState('')
-  const [attachment, setAttachment] = useState<AttachmentUpload | null>(null)
+  const [attachmentMode, setAttachmentMode] = useState<AttachmentMode>(
+    list.mode === 'specialized' ? 'specialized' : 'none'
+  )
+  const [attachmentColumn, setAttachmentColumn] = useState(list.attachment_columns[0] ?? '')
+  const [sharedAttachment, setSharedAttachment] = useState<AttachmentUpload | null>(null)
+  const [bundle, setBundle] = useState<BundleUpload | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const uploadAttachment = async (file: File) => {
+  const uploadShared = async (file: File) => {
     setBusy(true)
     setError(null)
     try {
-      setAttachment(await api.uploadAttachment(file))
+      setSharedAttachment(await api.uploadAttachment(file))
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Upload failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const uploadBundleFile = async (file: File) => {
+    setBusy(true)
+    setError(null)
+    try {
+      setBundle(await api.uploadBundle(file))
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Upload failed')
     } finally {
@@ -199,7 +237,13 @@ function ComposeStep({
     setBusy(true)
     setError(null)
     try {
-      const run = await api.createRun(list.id, text, attachment?.asset_id)
+      const attachment =
+        attachmentMode === 'shared' && sharedAttachment
+          ? { attachment_asset_id: sharedAttachment.asset_id }
+          : attachmentMode === 'specialized' && bundle
+            ? { attachment_column: attachmentColumn, bundle_asset_id: bundle.asset_id }
+            : {}
+      const run = await api.createRun(list.id, text, attachment)
       onRunCreated(run)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not create the run')
@@ -207,6 +251,9 @@ function ComposeStep({
       setBusy(false)
     }
   }
+
+  const canContinue =
+    text.trim().length > 0 && (attachmentMode !== 'specialized' || (attachmentColumn && bundle))
 
   return (
     <section className="panel">
@@ -217,19 +264,70 @@ function ComposeStep({
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
-      <div className="field-row">
-        <label>
-          Shared image or file (optional, same for every recipient)
-          <input
-            type="file"
-            onChange={(e) => e.target.files?.[0] && uploadAttachment(e.target.files[0])}
-            disabled={busy}
-          />
-        </label>
-      </div>
-      {attachment && <p className="hint">Attached: {attachment.filename}</p>}
+
+      {list.attachment_columns.length > 0 && (
+        <div className="field-row">
+          <label>
+            Attachment
+            <select
+              value={attachmentMode}
+              onChange={(e) => setAttachmentMode(e.target.value as AttachmentMode)}
+            >
+              <option value="none">No attachment</option>
+              <option value="shared">Same file for everyone</option>
+              <option value="specialized">Per-recipient file from a column</option>
+            </select>
+          </label>
+        </div>
+      )}
+
+      {attachmentMode === 'specialized' && (
+        <div className="field-row">
+          <label>
+            Column holding the filename
+            <select value={attachmentColumn} onChange={(e) => setAttachmentColumn(e.target.value)}>
+              {list.attachment_columns.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Bundle (.zip; filenames must match the column's values)
+            <input
+              type="file"
+              accept=".zip,.rar"
+              onChange={(e) => e.target.files?.[0] && uploadBundleFile(e.target.files[0])}
+              disabled={busy}
+            />
+          </label>
+        </div>
+      )}
+      {attachmentMode === 'specialized' && bundle && (
+        <p className="hint">
+          {bundle.filename}: {bundle.file_count} files.
+        </p>
+      )}
+
+      {attachmentMode === 'shared' && (
+        <div className="field-row">
+          <label>
+            Shared image or file
+            <input
+              type="file"
+              onChange={(e) => e.target.files?.[0] && uploadShared(e.target.files[0])}
+              disabled={busy}
+            />
+          </label>
+        </div>
+      )}
+      {attachmentMode === 'shared' && sharedAttachment && (
+        <p className="hint">Attached: {sharedAttachment.filename}</p>
+      )}
+
       {error && <p className="error">{error}</p>}
-      <button onClick={create} disabled={busy || !text.trim()}>
+      <button onClick={create} disabled={busy || !canContinue}>
         {busy ? 'Working…' : 'Continue'}
       </button>
     </section>

@@ -1,4 +1,10 @@
-"""Merging one or more uploaded spreadsheets into a deduplicated recipient list."""
+"""Merging one or more uploaded spreadsheets into a recipient list.
+
+Standard mode dedupes phone numbers across every source. Specialized mode
+(any source tags a column as an attachment/filename column) turns dedup off
+entirely — the same number can legitimately appear more than once, each
+occurrence with its own file — per PLAN.md's confirmed default.
+"""
 
 from __future__ import annotations
 
@@ -19,6 +25,9 @@ class SourceSpec(BaseModel):
     asset_id: int
     phone_columns: list[str]
     field_columns: list[str] = []
+    #: Columns holding a per-recipient filename, matched to a bundle at
+    #: compose time. Any non-empty value here makes the whole list "specialized".
+    attachment_columns: list[str] = []
 
 
 class CreateListRequest(BaseModel):
@@ -29,12 +38,14 @@ class CreateListRequest(BaseModel):
 class ListSummary(BaseModel):
     id: int
     name: str
+    mode: str
     row_count: int
     created_at: str
 
 
 class ListOut(ListSummary):
     warnings: list[str]
+    attachment_columns: list[str]
 
 
 @router.post("", response_model=ListOut)
@@ -42,10 +53,13 @@ def create_list(payload: CreateListRequest, request: Request) -> ListOut:
     if not payload.sources:
         raise HTTPException(status_code=400, detail="at least one uploaded spreadsheet is required")
 
+    is_specialized = any(source.attachment_columns for source in payload.sources)
+
     db = request.state.db
     all_warnings: list[str] = []
     seen: set[str] = set()
     merged_rows: list[tuple[str, dict]] = []
+    attachment_columns: set[str] = set()
 
     for source in payload.sources:
         asset = db.get(Asset, source.asset_id)
@@ -55,24 +69,34 @@ def create_list(payload: CreateListRequest, request: Request) -> ListOut:
             )
         try:
             recipients, warnings = load_recipients(
-                Path(asset.stored_path), source.phone_columns, source.field_columns
+                Path(asset.stored_path),
+                source.phone_columns,
+                source.field_columns + source.attachment_columns,
+                dedupe=not is_specialized,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"{asset.original_name}: {exc}") from None
 
         all_warnings.extend(f"{asset.original_name}: {w}" for w in warnings)
+        attachment_columns.update(source.attachment_columns)
+
         for recipient in recipients:
-            if recipient.phone in seen:
-                all_warnings.append(
-                    f"{asset.original_name}: {recipient.phone} duplicates a number "
-                    "from another file, skipped"
-                )
-                continue
-            seen.add(recipient.phone)
+            if not is_specialized:
+                if recipient.phone in seen:
+                    all_warnings.append(
+                        f"{asset.original_name}: {recipient.phone} duplicates a number "
+                        "from another file, skipped"
+                    )
+                    continue
+                seen.add(recipient.phone)
             merged_rows.append((recipient.phone, recipient.fields))
 
     record = RecipientList(
-        name=payload.name, mode="standard", row_count=len(merged_rows), warnings=all_warnings
+        name=payload.name,
+        mode="specialized" if is_specialized else "standard",
+        row_count=len(merged_rows),
+        warnings=all_warnings,
+        attachment_columns=sorted(attachment_columns),
     )
     db.add(record)
     db.flush()
@@ -82,12 +106,18 @@ def create_list(payload: CreateListRequest, request: Request) -> ListOut:
     db.commit()
     db.refresh(record)
 
+    return _list_out(record)
+
+
+def _list_out(record: RecipientList) -> ListOut:
     return ListOut(
         id=record.id,
         name=record.name,
+        mode=record.mode,
         row_count=record.row_count,
         created_at=record.created_at.isoformat(),
         warnings=record.warnings,
+        attachment_columns=record.attachment_columns,
     )
 
 
@@ -97,7 +127,11 @@ def list_lists(request: Request) -> list[ListSummary]:
     rows = db.execute(select(RecipientList).order_by(RecipientList.created_at.desc())).scalars()
     return [
         ListSummary(
-            id=r.id, name=r.name, row_count=r.row_count, created_at=r.created_at.isoformat()
+            id=r.id,
+            name=r.name,
+            mode=r.mode,
+            row_count=r.row_count,
+            created_at=r.created_at.isoformat(),
         )
         for r in rows
     ]
@@ -109,13 +143,7 @@ def get_list(list_id: int, request: Request) -> ListOut:
     record = db.get(RecipientList, list_id)
     if record is None:
         raise HTTPException(status_code=404, detail="not found")
-    return ListOut(
-        id=record.id,
-        name=record.name,
-        row_count=record.row_count,
-        created_at=record.created_at.isoformat(),
-        warnings=record.warnings,
-    )
+    return _list_out(record)
 
 
 class ListRowOut(BaseModel):

@@ -1,0 +1,59 @@
+"""Turns a Run row into a core.campaign.Message + recipient list.
+
+Shared by the synchronous dry-run/test endpoints (routes/runs.py) and the
+background execute worker (worker.py), so the two never diverge on what
+"send this run" actually means.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..core.campaign import Message
+from ..core.recipients import Recipient
+from .models import Asset, ListRow, Run
+from .storage import load_bundle_file_map
+
+
+def load_run_recipients(db: Session, run: Run) -> list[Recipient]:
+    rows = db.execute(select(ListRow).where(ListRow.list_id == run.list_id)).scalars()
+    return [Recipient(phone=row.phone, fields=row.fields) for row in rows]
+
+
+def resolve_attachment(db: Session, run: Run) -> Path | None:
+    """The standard-mode shared attachment, if this run has one."""
+    if run.attachment_asset_id is None:
+        return None
+    asset = db.get(Asset, run.attachment_asset_id)
+    return Path(asset.stored_path) if asset else None
+
+
+class BundleNotFound(RuntimeError):
+    pass
+
+
+def build_message(db: Session, run: Run) -> Message:
+    """Standard mode: one shared attachment (or none) for every recipient.
+
+    Specialized mode (``run.attachment_column`` set): each recipient's
+    attachment is looked up by filename in the matched bundle at send time,
+    via ``Message.attachment_resolver`` — core.campaign uploads and caches
+    each unique file once, same as the shared-attachment case.
+    """
+    if run.attachment_column is None:
+        return Message(text=run.text, attachment=resolve_attachment(db, run))
+
+    bundle = db.get(Asset, run.bundle_asset_id) if run.bundle_asset_id else None
+    if bundle is None:
+        raise BundleNotFound("this run's bundle is missing")
+    file_map = load_bundle_file_map(Path(bundle.stored_path))
+    column = run.attachment_column
+
+    def resolver(recipient: Recipient) -> Path | None:
+        name = recipient.fields.get(column)
+        return file_map.get(name) if name else None
+
+    return Message(text=run.text, attachment_resolver=resolver)

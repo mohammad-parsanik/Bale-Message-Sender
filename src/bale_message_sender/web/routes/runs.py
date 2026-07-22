@@ -9,6 +9,8 @@ runs.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -20,16 +22,26 @@ from ...core.recipients import Recipient
 from ..auth import get_current_user
 from ..bale_settings import SettingsNotConfigured, load_core_settings
 from ..ledger import DbLedger, capture_logs
+from ..message_builder import BundleNotFound, build_message, load_run_recipients, resolve_attachment
 from ..models import Asset, ListRow, RecipientList, Run, RunEvent, RunResult
-from ..worker import RunAlreadyActive, load_run_recipients, resolve_attachment
+from ..storage import load_bundle_file_map
+from ..worker import RunAlreadyActive
 
 router = APIRouter(prefix="/api/runs", tags=["runs"], dependencies=[Depends(get_current_user)])
+
+_MAX_MISSING_SAMPLES = 10
 
 
 class CreateRunRequest(BaseModel):
     list_id: int
     text: str
+    #: Standard mode: one shared file for everyone.
     attachment_asset_id: int | None = None
+    #: Specialized mode: a list column holding each recipient's filename,
+    #: resolved against bundle_asset_id. Both must be set together, and not
+    #: alongside attachment_asset_id.
+    attachment_column: str | None = None
+    bundle_asset_id: int | None = None
 
 
 class RunOut(BaseModel):
@@ -41,6 +53,7 @@ class RunOut(BaseModel):
     failed_count: int
     skipped_count: int
     recipient_count: int
+    attachment_column: str | None = None
 
 
 def _run_out(db, run: Run) -> RunOut:
@@ -56,22 +69,83 @@ def _run_out(db, run: Run) -> RunOut:
         failed_count=run.failed_count,
         skipped_count=run.skipped_count,
         recipient_count=len(recipient_count),
+        attachment_column=run.attachment_column,
     )
+
+
+def _preflight_specialized(db, list_id: int, attachment_column: str, bundle: Asset) -> None:
+    """Every list row's filename must exist in the bundle before a run can be
+    created — surfacing the problem now beats failing mid-batch later.
+    """
+    file_map = load_bundle_file_map(Path(bundle.stored_path))
+    rows = db.execute(select(ListRow).where(ListRow.list_id == list_id)).scalars().all()
+
+    missing: list[str] = []
+    empty_count = 0
+    for row in rows:
+        name = row.fields.get(attachment_column)
+        if not name:
+            empty_count += 1
+        elif name not in file_map:
+            missing.append(name)
+
+    if not missing and not empty_count:
+        return
+
+    parts = []
+    if missing:
+        unique_missing = sorted(set(missing))
+        shown = ", ".join(unique_missing[:_MAX_MISSING_SAMPLES])
+        more = (
+            f" (+{len(unique_missing) - _MAX_MISSING_SAMPLES} more)"
+            if len(unique_missing) > _MAX_MISSING_SAMPLES
+            else ""
+        )
+        parts.append(f"{len(missing)} rows reference a file not in the bundle: {shown}{more}")
+    if empty_count:
+        parts.append(f"{empty_count} rows have no value in column {attachment_column!r}")
+    raise HTTPException(status_code=400, detail="; ".join(parts))
 
 
 @router.post("", response_model=RunOut)
 def create_run(payload: CreateRunRequest, request: Request) -> RunOut:
     db = request.state.db
-    if db.get(RecipientList, payload.list_id) is None:
+    record_list = db.get(RecipientList, payload.list_id)
+    if record_list is None:
         raise HTTPException(status_code=404, detail="list not found")
-    if (
+
+    if payload.attachment_column or payload.bundle_asset_id:
+        if not (payload.attachment_column and payload.bundle_asset_id):
+            raise HTTPException(
+                status_code=400, detail="attachment_column and bundle_asset_id must be set together"
+            )
+        if payload.attachment_asset_id is not None:
+            raise HTTPException(
+                status_code=400,
+                detail="choose either a shared attachment or a per-recipient "
+                "attachment column, not both",
+            )
+        if payload.attachment_column not in record_list.attachment_columns:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{payload.attachment_column!r} is not an attachment column on this list",
+            )
+        bundle = db.get(Asset, payload.bundle_asset_id)
+        if bundle is None or bundle.kind != "bundle":
+            raise HTTPException(status_code=404, detail="bundle not found")
+        _preflight_specialized(db, payload.list_id, payload.attachment_column, bundle)
+    elif (
         payload.attachment_asset_id is not None
         and db.get(Asset, payload.attachment_asset_id) is None
     ):
         raise HTTPException(status_code=404, detail="attachment not found")
 
     run = Run(
-        list_id=payload.list_id, text=payload.text, attachment_asset_id=payload.attachment_asset_id
+        list_id=payload.list_id,
+        text=payload.text,
+        attachment_asset_id=payload.attachment_asset_id,
+        attachment_column=payload.attachment_column,
+        bundle_asset_id=payload.bundle_asset_id,
     )
     db.add(run)
     db.commit()
@@ -99,6 +173,45 @@ def _dry_run_settings() -> Settings:
     return Settings(api_key="dry-run", bot_id=0)
 
 
+def _render_preview_line(message, recipient: Recipient, run: Run) -> str:
+    line = message.render(recipient)
+    if run.attachment_column:
+        path = message.resolve_attachment(recipient)
+        line += f"  [attachment: {path.name if path else 'MISSING'}]"
+    return line
+
+
+class NoRecipients(RuntimeError):
+    pass
+
+
+def _test_message(db, run: Run) -> Message:
+    """What the test numbers actually get sent.
+
+    Standard mode: the raw run text/attachment — test numbers aren't list
+    rows, so $placeholders are intentionally left unresolved (same gap the
+    CLI has always had; nothing new here).
+
+    Specialized mode: there's no meaningful per-recipient content without a
+    recipient, so the test numbers get the first real row's fully rendered
+    text and resolved attachment — a true preview of what row 1 will receive.
+    """
+    if run.attachment_column is None:
+        return Message(text=run.text, attachment=resolve_attachment(db, run))
+
+    first_row = db.execute(
+        select(ListRow).where(ListRow.list_id == run.list_id).limit(1)
+    ).scalar_one_or_none()
+    if first_row is None:
+        raise NoRecipients("the list has no recipients")
+
+    base_message = build_message(db, run)
+    sample = Recipient(phone=first_row.phone, fields=first_row.fields)
+    return Message(
+        text=base_message.render(sample), attachment=base_message.resolve_attachment(sample)
+    )
+
+
 @router.post("/{run_id}/dry-run", response_model=SendResultOut)
 def dry_run(run_id: int, request: Request) -> SendResultOut:
     db = request.state.db
@@ -110,8 +223,11 @@ def dry_run(run_id: int, request: Request) -> SendResultOut:
     if not recipients:
         raise HTTPException(status_code=400, detail="the list has no recipients")
 
-    message = Message(text=run.text, attachment=resolve_attachment(db, run))
-    preview = [message.render(r) for r in recipients[:3]]
+    try:
+        message = build_message(db, run)
+    except BundleNotFound as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    preview = [_render_preview_line(message, r, run) for r in recipients[:3]]
 
     client = BaleClient(_dry_run_settings())
     ledger = DbLedger(db, run_id, batch="dry", resume=False)
@@ -147,7 +263,12 @@ def test_send(run_id: int, request: Request) -> SendResultOut:
         )
 
     test_recipients = [Recipient(phone=p) for p in settings.test_numbers]
-    message = Message(text=run.text, attachment=resolve_attachment(db, run))
+    try:
+        message = _test_message(db, run)
+    except BundleNotFound as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except NoRecipients as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     client = BaleClient(settings)
     ledger = DbLedger(db, run_id, batch="test", resume=False)
     detach_logging = capture_logs(request.state.session_factory, run_id)

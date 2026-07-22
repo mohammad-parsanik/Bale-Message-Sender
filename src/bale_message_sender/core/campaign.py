@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from string import Template
@@ -21,14 +22,24 @@ class Message:
 
     text: str
     attachment: Path | None = None
-    #: Filled in by run_campaign after the first upload, so a second call
-    #: (e.g. the test batch, then the real batch) doesn't re-upload the file.
-    _file_id: str | None = None
+    #: Resolves a per-recipient attachment, overriding ``attachment`` when
+    #: set. Used for specialized-mode sends where each recipient gets a
+    #: different file; run_campaign doesn't care where the mapping comes from.
+    attachment_resolver: Callable[[Recipient], Path | None] | None = None
+    #: Filled in by run_campaign as attachments are uploaded, keyed by path,
+    #: so a file already uploaded (e.g. for an earlier recipient, or the test
+    #: batch before the real batch) is never uploaded twice.
+    _file_ids: dict[Path, str] = field(default_factory=dict)
 
     def render(self, recipient: Recipient) -> str:
         if "$" not in self.text:
             return self.text
         return Template(self.text).safe_substitute(recipient.fields)
+
+    def resolve_attachment(self, recipient: Recipient) -> Path | None:
+        if self.attachment_resolver is not None:
+            return self.attachment_resolver(recipient)
+        return self.attachment
 
 
 @dataclass
@@ -91,14 +102,8 @@ def run_campaign(
     logs what it would have sent.
     """
     result = Result()
-
-    file_id = message._file_id
-    if message.attachment and not dry_run and file_id is None:
-        file_id = client.upload_file(message.attachment)
-        message._file_id = file_id
-        logger.info("uploaded %s -> file_id=%s", message.attachment.name, file_id)
-
     total = len(recipients)
+
     for index, recipient in enumerate(recipients, start=1):
         if recipient.phone in ledger:
             result.skipped += 1
@@ -110,6 +115,15 @@ def run_campaign(
             logger.info("[dry-run] %d/%d -> %s: %s", index, total, recipient.phone, text[:60])
             result.sent += 1
             continue
+
+        attachment_path = message.resolve_attachment(recipient)
+        file_id = None
+        if attachment_path is not None:
+            file_id = message._file_ids.get(attachment_path)
+            if file_id is None:
+                file_id = client.upload_file(attachment_path)
+                message._file_ids[attachment_path] = file_id
+                logger.info("uploaded %s -> file_id=%s", attachment_path.name, file_id)
 
         try:
             message_id = client.send_message(recipient.phone, text, file_id)
