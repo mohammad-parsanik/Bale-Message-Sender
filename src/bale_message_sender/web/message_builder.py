@@ -14,13 +14,30 @@ from sqlalchemy.orm import Session
 
 from ..core.campaign import Message
 from ..core.recipients import Recipient
-from .models import Asset, ListRow, Run
+from .models import Asset, ListRow, Run, RunResult
 from .storage import load_bundle_file_map
 
 
 def load_run_recipients(db: Session, run: Run) -> list[Recipient]:
-    rows = db.execute(select(ListRow).where(ListRow.list_id == run.list_id)).scalars()
+    rows = db.execute(select(ListRow).where(ListRow.list_id == run.list_id)).scalars().all()
+
+    if run.parent_run_id is not None and run.retry_error_codes:
+        allowed = _phones_failed_with_codes(db, run.parent_run_id, run.retry_error_codes)
+        rows = [row for row in rows if row.phone in allowed]
+
     return [Recipient(phone=row.phone, fields=row.fields) for row in rows]
+
+
+def _phones_failed_with_codes(db: Session, parent_run_id: int, codes: list[int]) -> set[str]:
+    rows = db.execute(
+        select(RunResult.phone).where(
+            RunResult.run_id == parent_run_id,
+            RunResult.batch == "real",
+            RunResult.status == "failed",
+            RunResult.error_code.in_(codes),
+        )
+    ).scalars()
+    return set(rows)
 
 
 def resolve_attachment(db: Session, run: Run) -> Path | None:

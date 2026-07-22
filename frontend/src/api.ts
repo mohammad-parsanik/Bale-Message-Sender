@@ -114,6 +114,14 @@ export interface Run {
   skipped_count: number
   recipient_count: number
   attachment_column: string | null
+  parent_run_id: number | null
+}
+
+export interface ErrorGroup {
+  code: number | null
+  description: string | null
+  count: number
+  default_skip: boolean
 }
 
 export interface SendResult {
@@ -159,6 +167,7 @@ export const api = {
   createList: (name: string, sources: SourceSpec[]) =>
     request<RecipientList>('/api/lists', { method: 'POST', body: JSON.stringify({ name, sources }) }),
   listLists: () => request<ListSummary[]>('/api/lists'),
+  getList: (id: number) => request<RecipientList>(`/api/lists/${id}`),
   getListRows: (id: number) => request<ListRow[]>(`/api/lists/${id}/rows`),
 
   createRun: (
@@ -183,4 +192,9 @@ export const api = {
     request<ResultRow[]>(
       `/api/runs/${id}/results?batch=${batch}${status ? `&status=${status}` : ''}`
     ),
+  getErrorSummary: (id: number) => request<ErrorGroup[]>(`/api/runs/${id}/error-summary`),
+  retry: (id: number, codes: number[]) =>
+    request<Run>(`/api/runs/${id}/retry`, { method: 'POST', body: JSON.stringify({ codes }) }),
+  reportUrl: (id: number, format: 'xlsx' | 'csv') => `/api/runs/${id}/report.${format}`,
+  logUrl: (id: number) => `/api/runs/${id}/log.txt`,
 }

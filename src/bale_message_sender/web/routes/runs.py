@@ -54,12 +54,10 @@ class RunOut(BaseModel):
     skipped_count: int
     recipient_count: int
     attachment_column: str | None = None
+    parent_run_id: int | None = None
 
 
 def _run_out(db, run: Run) -> RunOut:
-    recipient_count = (
-        db.execute(select(ListRow.id).where(ListRow.list_id == run.list_id)).scalars().all()
-    )
     return RunOut(
         id=run.id,
         list_id=run.list_id,
@@ -68,8 +66,9 @@ def _run_out(db, run: Run) -> RunOut:
         sent_count=run.sent_count,
         failed_count=run.failed_count,
         skipped_count=run.skipped_count,
-        recipient_count=len(recipient_count),
+        recipient_count=len(load_run_recipients(db, run)),
         attachment_column=run.attachment_column,
+        parent_run_id=run.parent_run_id,
     )
 
 
@@ -326,10 +325,8 @@ def execute(run_id: int, payload: ExecuteRequest, request: Request) -> ExecuteOu
             )
         ).scalars()
     )
-    all_phones = (
-        db.execute(select(ListRow.phone).where(ListRow.list_id == run.list_id)).scalars().all()
-    )
-    pending_count = len([p for p in all_phones if p not in already_sent])
+    run_phones = {r.phone for r in load_run_recipients(db, run)}
+    pending_count = len(run_phones - already_sent)
 
     if payload.confirm_count != pending_count:
         raise HTTPException(
@@ -381,3 +378,88 @@ def get_results(
         ResultRowOut(phone=r.phone, status=r.status, detail=r.detail, at=r.at.isoformat())
         for r in rows
     ]
+
+
+class ErrorGroupOut(BaseModel):
+    code: int | None
+    description: str | None
+    count: int
+    #: True for codes it's usually pointless to retry (e.g. 17 = not a Bale
+    #: user). The client pre-checks everything else, matching PLAN.md's
+    #: confirmed default (17 off, 21 on).
+    default_skip: bool
+
+
+#: Bale error codes not worth retrying without a manual fix first.
+_NON_RETRYABLE_CODES = {17}  # "phone number is not bale user"
+
+
+@router.get("/{run_id}/error-summary", response_model=list[ErrorGroupOut])
+def error_summary(run_id: int, request: Request) -> list[ErrorGroupOut]:
+    db = request.state.db
+    if db.get(Run, run_id) is None:
+        raise HTTPException(status_code=404, detail="not found")
+
+    rows = db.execute(
+        select(RunResult.error_code, RunResult.error_description)
+        .where(RunResult.run_id == run_id, RunResult.batch == "real", RunResult.status == "failed")
+        .order_by(RunResult.id)
+    ).all()
+
+    groups: dict[int | None, dict] = {}
+    for code, description in rows:
+        entry = groups.setdefault(code, {"description": description, "count": 0})
+        entry["count"] += 1
+        if description:
+            entry["description"] = description
+
+    return [
+        ErrorGroupOut(
+            code=code,
+            description=data["description"],
+            count=data["count"],
+            default_skip=code in _NON_RETRYABLE_CODES,
+        )
+        for code, data in sorted(groups.items(), key=lambda kv: (kv[0] is None, kv[0]))
+    ]
+
+
+class RetryRequest(BaseModel):
+    codes: list[int]
+
+
+@router.post("/{run_id}/retry", response_model=RunOut)
+def retry(run_id: int, payload: RetryRequest, request: Request) -> RunOut:
+    db = request.state.db
+    parent = db.get(Run, run_id)
+    if parent is None:
+        raise HTTPException(status_code=404, detail="not found")
+    if parent.status not in ("done", "failed"):
+        raise HTTPException(status_code=400, detail="the run being retried must have finished")
+    if not payload.codes:
+        raise HTTPException(status_code=400, detail="choose at least one error code to retry")
+
+    matching = db.execute(
+        select(RunResult.id).where(
+            RunResult.run_id == run_id,
+            RunResult.batch == "real",
+            RunResult.status == "failed",
+            RunResult.error_code.in_(payload.codes),
+        )
+    ).first()
+    if matching is None:
+        raise HTTPException(status_code=400, detail="no failed recipients match those error codes")
+
+    child = Run(
+        list_id=parent.list_id,
+        text=parent.text,
+        attachment_asset_id=parent.attachment_asset_id,
+        attachment_column=parent.attachment_column,
+        bundle_asset_id=parent.bundle_asset_id,
+        parent_run_id=parent.id,
+        retry_error_codes=payload.codes,
+    )
+    db.add(child)
+    db.commit()
+    db.refresh(child)
+    return _run_out(db, child)

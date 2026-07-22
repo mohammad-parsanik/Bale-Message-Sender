@@ -16,6 +16,7 @@ from .config import WebConfig, load_web_config
 from .db import init_db
 from .routes.health import router as health_router
 from .routes.lists import router as lists_router
+from .routes.reports import router as reports_router
 from .routes.runs import router as runs_router
 from .routes.settings import router as settings_router
 from .routes.settings import test_numbers_router
@@ -64,6 +65,7 @@ def create_app(config: WebConfig | None = None) -> FastAPI:
     app.include_router(uploads_router)
     app.include_router(lists_router)
     app.include_router(runs_router)
+    app.include_router(reports_router)
 
     if FRONTEND_DIST.is_dir():
         app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")

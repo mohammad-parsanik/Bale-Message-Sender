@@ -4,7 +4,9 @@ import {
   ApiError,
   type AttachmentUpload,
   type BundleUpload,
+  type ErrorGroup,
   type ExcelUpload,
+  type ListSummary,
   type RecipientList,
   type ResultRow,
   type Run,
@@ -24,6 +26,47 @@ function guessColumnType(name: string): ColumnType {
     return 'phone'
   }
   return 'ignore'
+}
+
+function ReuseListPanel({ onListChosen }: { onListChosen: (list: RecipientList) => void }) {
+  const [lists, setLists] = useState<ListSummary[]>([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    api.listLists().then(setLists).catch(() => setLists([]))
+  }, [])
+
+  if (lists.length === 0) return null
+
+  const choose = async (id: number) => {
+    setBusy(true)
+    setError(null)
+    try {
+      onListChosen(await api.getList(id))
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not load that list')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="panel">
+      <h2>Or reuse a previous list</h2>
+      <ul>
+        {lists.slice(0, 8).map((l) => (
+          <li key={l.id}>
+            {l.name} — {l.row_count} recipients{l.mode === 'specialized' ? ' · specialized' : ''}{' '}
+            <button onClick={() => choose(l.id)} disabled={busy}>
+              Use this list
+            </button>
+          </li>
+        ))}
+      </ul>
+      {error && <p className="error">{error}</p>}
+    </section>
+  )
 }
 
 function FileUploadStep({
@@ -334,6 +377,70 @@ function ComposeStep({
   )
 }
 
+function RetrySection({ run, onRetried }: { run: Run; onRetried: (r: Run) => void }) {
+  const [groups, setGroups] = useState<ErrorGroup[] | null>(null)
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    api.getErrorSummary(run.id).then((loaded) => {
+      setGroups(loaded)
+      setSelected(new Set(loaded.filter((g) => !g.default_skip && g.code != null).map((g) => g.code!)))
+    })
+  }, [run.id])
+
+  if (!groups || groups.length === 0) return null
+
+  const toggle = (code: number) => {
+    const next = new Set(selected)
+    if (next.has(code)) next.delete(code)
+    else next.add(code)
+    setSelected(next)
+  }
+
+  const retryCount = groups
+    .filter((g) => g.code != null && selected.has(g.code))
+    .reduce((sum, g) => sum + g.count, 0)
+
+  const doRetry = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      onRetried(await api.retry(run.id, Array.from(selected)))
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not start the retry')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div>
+      <h3>Retry failed numbers</h3>
+      <ul>
+        {groups.map((g) => (
+          <li key={g.code ?? 'unknown'}>
+            <label>
+              <input
+                type="checkbox"
+                checked={g.code != null && selected.has(g.code)}
+                disabled={g.code == null}
+                onChange={() => g.code != null && toggle(g.code)}
+              />{' '}
+              {g.description ?? 'unknown error'} (code {g.code ?? '?'}) — {g.count}
+            </label>
+          </li>
+        ))}
+      </ul>
+      {error && <p className="error">{error}</p>}
+      <button onClick={doRetry} disabled={busy || retryCount === 0}>
+        {busy ? 'Starting…' : `Retry ${retryCount} recipients`}
+      </button>
+    </div>
+  )
+}
+
 function RunStep({ run, setRun }: { run: Run; setRun: (r: Run) => void }) {
   const [dryResult, setDryResult] = useState<SendResult | null>(null)
   const [testResult, setTestResult] = useState<SendResult | null>(null)
@@ -483,6 +590,11 @@ function RunStep({ run, setRun }: { run: Run; setRun: (r: Run) => void }) {
           <p>
             Sent {run.sent_count}, failed {run.failed_count}, skipped {run.skipped_count}.
           </p>
+          <p className="field-row">
+            <a href={api.reportUrl(run.id, 'xlsx')}>Download report (.xlsx)</a>
+            <a href={api.reportUrl(run.id, 'csv')}>.csv</a>
+            <a href={api.logUrl(run.id)}>Download log (.txt)</a>
+          </p>
           {results && results.some((r) => r.status === 'failed') && (
             <details>
               <summary>Failed numbers</summary>
@@ -497,6 +609,7 @@ function RunStep({ run, setRun }: { run: Run; setRun: (r: Run) => void }) {
               </ul>
             </details>
           )}
+          <RetrySection run={run} onRetried={setRun} />
         </div>
       )}
     </section>
@@ -511,9 +624,10 @@ export default function Campaign() {
   return (
     <div className="campaign">
       <FileUploadStep files={files} setFiles={setFiles} onListCreated={setList} />
+      {!list && <ReuseListPanel onListChosen={setList} />}
       {list && !run && <ListPreview list={list} />}
       {list && !run && <ComposeStep list={list} onRunCreated={setRun} />}
-      {run && <RunStep run={run} setRun={setRun} />}
+      {run && <RunStep key={run.id} run={run} setRun={setRun} />}
     </div>
   )
 }

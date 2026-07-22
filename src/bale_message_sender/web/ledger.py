@@ -8,6 +8,7 @@ rather than changes to core/.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -16,6 +17,24 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from .models import RunEvent, RunResult
+
+
+def parse_bale_error(detail: str) -> tuple[int | None, str | None]:
+    """Pull the Bale API error code/description out of a BaleError message.
+
+    core.client.BaleClient raises with messages like
+    ``'400: {"error_data":[{"phone_number":"...","code":17,"description":"..."}]}'``
+    for a rejected send — the only case retry-by-error cares about. Network
+    errors and other BaleError variants don't carry a code; (None, None) is
+    the correct answer for those, not a bug to work around.
+    """
+    try:
+        _, _, json_part = detail.partition(": ")
+        errors = json.loads(json_part).get("error_data") or []
+        first = errors[0]
+        return first.get("code"), first.get("description")
+    except (ValueError, AttributeError, KeyError, IndexError, TypeError):
+        return None, None
 
 
 class DbLedger:
@@ -44,6 +63,9 @@ class DbLedger:
     def record(self, phone: str, status: str, detail: str = "") -> None:
         if status == "sent":
             self._done.add(phone)
+        error_code, error_description = (
+            parse_bale_error(detail) if status == "failed" else (None, None)
+        )
         self._db.add(
             RunResult(
                 run_id=self._run_id,
@@ -51,6 +73,8 @@ class DbLedger:
                 phone=phone,
                 status=status,
                 detail=detail,
+                error_code=error_code,
+                error_description=error_description,
                 at=datetime.now(UTC),
             )
         )

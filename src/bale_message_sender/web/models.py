@@ -115,6 +115,10 @@ class Run(Base):
     #: bundle_asset_id (an Asset of kind "bundle").
     attachment_column: Mapped[str | None] = mapped_column(String(200), nullable=True)
     bundle_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id"), nullable=True)
+    #: Set when this run is a retry: only recipients whose delivery in
+    #: parent_run_id failed with one of retry_error_codes are sent to.
+    parent_run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"), nullable=True)
+    retry_error_codes: Mapped[list | None] = mapped_column(JSON, nullable=True)
     #: draft -> dry_run_done -> test_done -> running -> done | failed
     status: Mapped[str] = mapped_column(String(20), default="draft")
     sent_count: Mapped[int] = mapped_column(default=0)
@@ -138,6 +142,10 @@ class RunResult(Base):
     phone: Mapped[str] = mapped_column(String(20))
     status: Mapped[str] = mapped_column(String(10))  # "sent" | "failed" | "skipped"
     detail: Mapped[str] = mapped_column(String, default="")
+    #: Parsed from `detail` for failed sends — see web.ledger.parse_bale_error.
+    #: Powers the retry-by-error-type report; None for non-Bale-API failures.
+    error_code: Mapped[int | None] = mapped_column(nullable=True)
+    error_description: Mapped[str | None] = mapped_column(String, nullable=True)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
