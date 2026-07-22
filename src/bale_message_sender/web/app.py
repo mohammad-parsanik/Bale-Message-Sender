@@ -15,8 +15,12 @@ from .auth import router as auth_router
 from .config import WebConfig, load_web_config
 from .db import init_db
 from .routes.health import router as health_router
+from .routes.lists import router as lists_router
+from .routes.runs import router as runs_router
 from .routes.settings import router as settings_router
 from .routes.settings import test_numbers_router
+from .routes.uploads import router as uploads_router
+from .worker import RunManager
 
 FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
 
@@ -28,10 +32,16 @@ def create_app(config: WebConfig | None = None) -> FastAPI:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
+    # Explicit, independent of whether basicConfig was a no-op (e.g. under
+    # pytest, which configures the root logger itself) — core.* logs must
+    # always reach DbLogHandler at INFO level so run_events never misses one.
+    logging.getLogger("bale_message_sender").setLevel(logging.INFO)
 
     session_factory = init_db(config)
     with session_factory() as session:
         bootstrap_admin(session, config)
+
+    run_manager = RunManager(session_factory, config)
 
     app = FastAPI(title="Bale Message Sender")
     app.add_middleware(SessionMiddleware, secret_key=config.session_secret, same_site="lax")
@@ -39,6 +49,8 @@ def create_app(config: WebConfig | None = None) -> FastAPI:
     @app.middleware("http")
     async def attach_db(request: Request, call_next):
         request.state.web_config = config
+        request.state.session_factory = session_factory
+        request.state.run_manager = run_manager
         request.state.db = session_factory()
         try:
             return await call_next(request)
@@ -49,6 +61,9 @@ def create_app(config: WebConfig | None = None) -> FastAPI:
     app.include_router(auth_router)
     app.include_router(settings_router)
     app.include_router(test_numbers_router)
+    app.include_router(uploads_router)
+    app.include_router(lists_router)
+    app.include_router(runs_router)
 
     if FRONTEND_DIST.is_dir():
         app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")

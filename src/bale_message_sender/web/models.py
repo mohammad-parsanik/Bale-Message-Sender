@@ -1,15 +1,17 @@
 """Database models.
 
-Phase 0 ships the tables auth and settings need (``users``, ``app_settings``,
-``test_numbers``). Lists, runs, run_results, run_events and assets are added
-in Phase 1-3 as those features are built; see PLAN.md for the full schema.
+Phase 0 shipped ``users``, ``app_settings``, ``test_numbers``. Phase 1 adds
+the standard-mode campaign flow: uploaded spreadsheets/attachments
+(``assets``), merged recipient lists (``lists``/``list_rows``), and sends
+(``runs``/``run_results``/``run_events``). See PLAN.md for the full schema;
+specialized-mode columns (image/file bundles) land in Phase 2.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, String
+from sqlalchemy import JSON, DateTime, ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -53,3 +55,87 @@ class TestNumber(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     phone: Mapped[str] = mapped_column(String(20), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class Asset(Base):
+    """An uploaded file: a recipient spreadsheet or a shared attachment."""
+
+    __tablename__ = "assets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20))  # "excel" | "attachment"
+    original_name: Mapped[str] = mapped_column(String(255))
+    stored_path: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class RecipientList(Base):
+    """A merged, deduplicated set of recipients built from one or more uploads."""
+
+    __tablename__ = "lists"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    mode: Mapped[str] = mapped_column(String(20), default="standard")  # "standard" | "specialized"
+    row_count: Mapped[int] = mapped_column(default=0)
+    warnings: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class ListRow(Base):
+    """One recipient within a RecipientList."""
+
+    __tablename__ = "list_rows"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    list_id: Mapped[int] = mapped_column(ForeignKey("lists.id"))
+    phone: Mapped[str] = mapped_column(String(20))
+    #: Template field values, e.g. {"link": "https://..."} for $link substitution.
+    fields: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class Run(Base):
+    """One composed message, and its dry-run/test/execute lifecycle."""
+
+    __tablename__ = "runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    list_id: Mapped[int] = mapped_column(ForeignKey("lists.id"))
+    text: Mapped[str] = mapped_column(String)
+    attachment_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id"), nullable=True)
+    #: draft -> dry_run_done -> test_done -> running -> done | failed
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    sent_count: Mapped[int] = mapped_column(default=0)
+    failed_count: Mapped[int] = mapped_column(default=0)
+    skipped_count: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class RunResult(Base):
+    """The resume ledger: one row per (run, batch, phone) delivery attempt."""
+
+    __tablename__ = "run_results"
+    __table_args__ = (UniqueConstraint("run_id", "batch", "phone", "at", name="uq_run_result"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id"))
+    #: "dry" | "test" | "real" — keeps dry-run/test-number/real-batch attempts apart.
+    batch: Mapped[str] = mapped_column(String(10))
+    phone: Mapped[str] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(10))  # "sent" | "failed" | "skipped"
+    detail: Mapped[str] = mapped_column(String, default="")
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class RunEvent(Base):
+    """Persisted log line for a run, so nothing shown live is ever lost."""
+
+    __tablename__ = "run_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id"))
+    level: Mapped[str] = mapped_column(String(10))
+    message: Mapped[str] = mapped_column(String)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

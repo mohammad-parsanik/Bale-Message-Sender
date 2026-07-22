@@ -20,6 +20,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>
 }
 
+async function upload<T>(path: string, file: File): Promise<T> {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await fetch(path, { method: 'POST', credentials: 'same-origin', body: formData })
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({ detail: response.statusText }))
+    throw new ApiError(response.status, body.detail ?? response.statusText)
+  }
+  return response.json() as Promise<T>
+}
+
 export interface User {
   username: string
 }
@@ -39,6 +50,81 @@ export interface TestNumber {
   phone: string
 }
 
+export interface ColumnPreview {
+  name: string
+  samples: string[]
+}
+
+export interface ExcelUpload {
+  asset_id: number
+  filename: string
+  row_count: number
+  columns: ColumnPreview[]
+}
+
+export interface AttachmentUpload {
+  asset_id: number
+  filename: string
+}
+
+export interface SourceSpec {
+  asset_id: number
+  phone_columns: string[]
+  field_columns: string[]
+}
+
+export interface RecipientList {
+  id: number
+  name: string
+  row_count: number
+  created_at: string
+  warnings: string[]
+}
+
+export interface ListSummary {
+  id: number
+  name: string
+  row_count: number
+  created_at: string
+}
+
+export interface ListRow {
+  phone: string
+  fields: Record<string, string>
+}
+
+export interface Run {
+  id: number
+  list_id: number
+  text: string
+  status: string
+  sent_count: number
+  failed_count: number
+  skipped_count: number
+  recipient_count: number
+}
+
+export interface SendResult {
+  sent: number
+  failed: number
+  skipped: number
+  preview: string[]
+}
+
+export interface RunEvent {
+  id: number
+  level: string
+  message: string
+  at: string
+}
+
+export interface ResultRow {
+  phone: string
+  status: string
+  detail: string
+  at: string
+}
+
 export const api = {
   health: () => request<{ status: string }>('/api/health'),
   me: () => request<User>('/api/auth/me'),
@@ -53,4 +139,31 @@ export const api = {
     request<TestNumber>('/api/test-numbers', { method: 'POST', body: JSON.stringify({ phone }) }),
   deleteTestNumber: (id: number) =>
     request<{ ok: boolean }>(`/api/test-numbers/${id}`, { method: 'DELETE' }),
+
+  uploadExcel: (file: File) => upload<ExcelUpload>('/api/uploads/excel', file),
+  uploadAttachment: (file: File) => upload<AttachmentUpload>('/api/uploads/attachment', file),
+
+  createList: (name: string, sources: SourceSpec[]) =>
+    request<RecipientList>('/api/lists', { method: 'POST', body: JSON.stringify({ name, sources }) }),
+  listLists: () => request<ListSummary[]>('/api/lists'),
+  getListRows: (id: number) => request<ListRow[]>(`/api/lists/${id}/rows`),
+
+  createRun: (list_id: number, text: string, attachment_asset_id?: number) =>
+    request<Run>('/api/runs', {
+      method: 'POST',
+      body: JSON.stringify({ list_id, text, attachment_asset_id }),
+    }),
+  getRun: (id: number) => request<Run>(`/api/runs/${id}`),
+  dryRun: (id: number) => request<SendResult>(`/api/runs/${id}/dry-run`, { method: 'POST' }),
+  testSend: (id: number) => request<SendResult>(`/api/runs/${id}/test`, { method: 'POST' }),
+  execute: (id: number, confirm_count: number) =>
+    request<{ status: string }>(`/api/runs/${id}/execute`, {
+      method: 'POST',
+      body: JSON.stringify({ confirm_count }),
+    }),
+  getEvents: (id: number, since = 0) => request<RunEvent[]>(`/api/runs/${id}/events?since=${since}`),
+  getResults: (id: number, batch = 'real', status?: string) =>
+    request<ResultRow[]>(
+      `/api/runs/${id}/results?batch=${batch}${status ? `&status=${status}` : ''}`
+    ),
 }

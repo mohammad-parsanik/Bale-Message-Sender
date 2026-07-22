@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import './App.css'
+import Campaign from './Campaign'
 import { api, ApiError, type Settings, type TestNumber, type User } from './api'
 
 function LoginForm({ onLoggedIn }: { onLoggedIn: (user: User) => void }) {
@@ -156,11 +157,12 @@ function Dashboard({ user, onLoggedOut }: { user: User; onLoggedOut: () => void 
           {user.username} · <button onClick={logout}>Sign out</button>
         </span>
       </header>
-      <SettingsPanel />
-      <TestNumbersPanel />
-      <p className="hint">
-        Recipient upload, composing, and sending land here in the next build phase.
-      </p>
+      <Campaign />
+      <details>
+        <summary>Bale API settings &amp; test numbers</summary>
+        <SettingsPanel />
+        <TestNumbersPanel />
+      </details>
     </div>
   )
 }

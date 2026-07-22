@@ -107,8 +107,11 @@ secret/session+encryption key via env, volume for `app.db` + `uploads/` + `logs/
 
 ## Build phases
 
-- **Phase 0** — Scaffold: restructure into `core/`, FastAPI app, SQLite + migrations, settings, single-login auth, Docker skeleton. CLI still works.
-- **Phase 1** — Standard mode end-to-end in UI: multi-excel upload, column mapping, merge+dedup, compose (text + shared image), dry-run→test→execute, live progress, results, report.
+- **Phase 0** — ✅ done. Scaffold: restructure into `core/`, FastAPI app, SQLite + migrations, settings, single-login auth, Docker skeleton. CLI still works.
+- **Phase 1** — ✅ done. Standard mode end-to-end in UI: multi-excel upload, column mapping, merge+dedup, compose (text + shared image), dry-run→test→execute, live progress, results, report.
+  - Live progress uses 1s client-side polling of `GET /runs/{id}` + `GET /runs/{id}/events?since=` rather than SSE — same persisted-events guarantee, simpler and more robust behind proxies/tests. Revisit only if polling proves too coarse.
+  - "Report" here is the in-UI results view (counts + failed list); a downloadable file is still Phase 3 ("downloadable reports").
+  - Reuse-last-list is still Phase 3 — deliberately not stubbed in Phase 1's UI.
 - **Phase 2** — Specialized mode: per-column types, ZIP/RAR bundles, filename→file_id cache, pre-flight validation, per-recipient preview.
 - **Phase 3** — Retry-by-error, reuse-last-list, downloadable reports, log retention.
 - **Phase 4** — Hardening: PII retention/cleanup, secret handling, docs, tests.
