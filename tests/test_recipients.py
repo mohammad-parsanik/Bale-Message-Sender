@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from bale_message_sender.recipients import load_recipients, normalise_phone
+from bale_message_sender.core.recipients import load_recipients, normalise_phone
 
 
 @pytest.mark.parametrize(

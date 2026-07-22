@@ -1,9 +1,9 @@
 """Bulk messaging for the Bale platform via the Safir bot API."""
 
-from .campaign import Ledger, Message, Result, run_campaign
-from .client import BaleClient, BaleError
-from .config import ConfigError, Settings, load_settings
-from .recipients import Recipient, load_recipients, normalise_phone
+from .core.campaign import Ledger, Message, Result, run_campaign
+from .core.client import BaleClient, BaleError
+from .core.config import ConfigError, Settings, load_settings
+from .core.recipients import Recipient, load_recipients, normalise_phone
 
 __all__ = [
     "BaleClient",

@@ -7,10 +7,10 @@ import logging
 import sys
 from pathlib import Path
 
-from .campaign import Ledger, Message, run_campaign
-from .client import BaleClient
-from .config import ConfigError, Settings, load_settings
-from .recipients import Recipient, load_recipients
+from .core.campaign import Ledger, Message, run_campaign
+from .core.client import BaleClient
+from .core.config import ConfigError, Settings, load_settings
+from .core.recipients import Recipient, load_recipients
 
 
 def _setup_logging(log_file: Path) -> None:

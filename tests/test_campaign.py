@@ -1,8 +1,8 @@
 import pytest
 
-from bale_message_sender.campaign import Ledger, Message, run_campaign
-from bale_message_sender.client import BaleError
-from bale_message_sender.recipients import Recipient
+from bale_message_sender.core.campaign import Ledger, Message, run_campaign
+from bale_message_sender.core.client import BaleError
+from bale_message_sender.core.recipients import Recipient
 
 
 class FakeClient:
