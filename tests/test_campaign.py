@@ -9,10 +9,12 @@ class FakeClient:
     def __init__(self, fail_on: set[str] | None = None):
         self.sent: list[tuple[str, str]] = []
         self.uploads = 0
+        self.uploaded_filenames: list[str] = []
         self._fail_on = fail_on or set()
 
-    def upload_file(self, path):
+    def upload_file(self, path, filename=None):
         self.uploads += 1
+        self.uploaded_filenames.append(filename or path.name)
         return "file-1"
 
     def send_message(self, phone, text, file_id=None):
@@ -97,3 +99,16 @@ def test_attachment_is_uploaded_once_across_a_test_batch_and_the_real_batch(tmp_
     run_campaign(client, people, message, Ledger(tmp_path / "main.jsonl"), dry_run=False)
 
     assert client.uploads == 1
+
+
+def test_attachment_name_overrides_the_on_disk_stored_filename(tmp_path, people):
+    """Uploads are stored under a random collision-proof name; the recipient
+    should still see the file's original name, not that random one."""
+    client = FakeClient()
+    stored_path = tmp_path / "9f2c8b7a1e0d.jpg"
+    stored_path.write_bytes(b"data")
+    message = Message("caption", attachment=stored_path, attachment_name="vacation-photo.jpg")
+
+    run_campaign(client, people[:1], message, Ledger(tmp_path / "main.jsonl"), dry_run=False)
+
+    assert client.uploaded_filenames == ["vacation-photo.jpg"]

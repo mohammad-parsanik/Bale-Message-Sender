@@ -36,6 +36,13 @@ class WebConfig:
     #: panel works out of the box over plain HTTP (e.g. behind a private
     #: network); turn on once it's served over HTTPS.
     cookie_secure: bool = False
+    #: Optional bot id/API key to seed the panel's Settings with on first
+    #: boot (e.g. via a container's environment), so a fresh deploy doesn't
+    #: start with the Bale API unconfigured. Only applied when the database
+    #: has no value yet — the Settings page remains the source of truth
+    #: afterwards and a restart never overwrites what was entered there.
+    bale_bot_id: str | None = None
+    bale_api_key: str | None = None
 
 
 def _require(name: str) -> str:
@@ -67,4 +74,6 @@ def load_web_config() -> WebConfig:
         admin_password=os.getenv("BALE_ADMIN_PASSWORD", ""),
         asset_retention_days=int(os.getenv("BALE_ASSET_RETENTION_DAYS", "30")),
         cookie_secure=_bool("BALE_COOKIE_SECURE", False),
+        bale_bot_id=os.getenv("BALE_BOT_ID", "").strip() or None,
+        bale_api_key=os.getenv("BALE_API_KEY", "").strip() or None,
     )

@@ -21,6 +21,11 @@ touching the `web/` or `frontend/` layers, and keep it in sync when scope change
 - `.env` and the SQLite `app.db` are never committed. The API key is stored encrypted at rest in the panel
   (`BALE_ENCRYPTION_KEY`); passwords are bcrypt-hashed. Never log a secret value — grep for
   `password|api_key|secret` near any `logger.*` call before adding one.
+- The panel's bot id/API key normally come from the Settings page, but `BALE_BOT_ID`/`BALE_API_KEY` in the
+  container environment seed them on first boot if the database doesn't have them yet
+  (`web/bale_settings.py:bootstrap_bale_settings`) — a convenience for Docker/Kubernetes deploys so the
+  panel isn't unconfigured after a fresh rollout. The Settings page is still the source of truth once a
+  value exists; a restart never overwrites what was entered there.
 - Uploaded spreadsheets/attachments/bundles auto-purge `BALE_ASSET_RETENTION_DAYS` days after upload
   (default 30; a background thread checks hourly, see `web/retention.py`) — they hold the raw PII.
   Lists/runs/results/reports are derived data (already copied into the DB) and are kept regardless;

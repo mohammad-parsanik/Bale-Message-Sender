@@ -40,12 +40,11 @@ def _phones_failed_with_codes(db: Session, parent_run_id: int, codes: list[int])
     return set(rows)
 
 
-def resolve_attachment(db: Session, run: Run) -> Path | None:
-    """The standard-mode shared attachment, if this run has one."""
+def resolve_attachment(db: Session, run: Run) -> Asset | None:
+    """The standard-mode shared attachment asset, if this run has one."""
     if run.attachment_asset_id is None:
         return None
-    asset = db.get(Asset, run.attachment_asset_id)
-    return Path(asset.stored_path) if asset else None
+    return db.get(Asset, run.attachment_asset_id)
 
 
 class BundleNotFound(RuntimeError):
@@ -61,7 +60,12 @@ def build_message(db: Session, run: Run) -> Message:
     each unique file once, same as the shared-attachment case.
     """
     if run.attachment_column is None:
-        return Message(text=run.text, attachment=resolve_attachment(db, run))
+        asset = resolve_attachment(db, run)
+        return Message(
+            text=run.text,
+            attachment=Path(asset.stored_path) if asset else None,
+            attachment_name=asset.original_name if asset else None,
+        )
 
     bundle = db.get(Asset, run.bundle_asset_id) if run.bundle_asset_id else None
     if bundle is None:

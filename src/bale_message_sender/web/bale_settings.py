@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import logging
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..core.config import Settings
 from .config import WebConfig
 from .models import AppSetting, TestNumber
-from .security import decrypt_secret
+from .security import decrypt_secret, encrypt_secret
+
+logger = logging.getLogger(__name__)
 
 _DEFAULTS = {
     "base_url": "https://safir.bale.ai/api/v3",
@@ -21,6 +25,23 @@ _DEFAULTS = {
 
 class SettingsNotConfigured(RuntimeError):
     """Raised when a real send is requested but the Bale API isn't set up yet."""
+
+
+def bootstrap_bale_settings(db: Session, config: WebConfig) -> None:
+    """Seed the bot id/API key from the container environment on first boot.
+
+    Only fills in a value that isn't already in the database — the Settings
+    page is the source of truth from then on, so a restart never overwrites
+    what was entered there, only what was never set at all.
+    """
+    if config.bale_bot_id and db.get(AppSetting, "bot_id") is None:
+        db.add(AppSetting(key="bot_id", value=config.bale_bot_id, encrypted=False))
+        logger.info("seeded bot id from BALE_BOT_ID")
+    if config.bale_api_key and db.get(AppSetting, "api_key") is None:
+        encrypted = encrypt_secret(config.bale_api_key, config.encryption_key)
+        db.add(AppSetting(key="api_key", value=encrypted, encrypted=True))
+        logger.info("seeded API key from BALE_API_KEY")
+    db.commit()
 
 
 def load_core_settings(db: Session, web_config: WebConfig) -> Settings:

@@ -22,6 +22,12 @@ class Message:
 
     text: str
     attachment: Path | None = None
+    #: Filename to present to Bale for ``attachment``, overriding its on-disk
+    #: name — attachments are stored under a collision-proof random name, so
+    #: without this the recipient would see that random name instead of the
+    #: file they were told about. Not needed for attachment_resolver paths
+    #: (specialized mode), which already resolve to real filenames.
+    attachment_name: str | None = None
     #: Resolves a per-recipient attachment, overriding ``attachment`` when
     #: set. Used for specialized-mode sends where each recipient gets a
     #: different file; run_campaign doesn't care where the mapping comes from.
@@ -121,7 +127,7 @@ def run_campaign(
         if attachment_path is not None:
             file_id = message._file_ids.get(attachment_path)
             if file_id is None:
-                file_id = client.upload_file(attachment_path)
+                file_id = client.upload_file(attachment_path, message.attachment_name)
                 message._file_ids[attachment_path] = file_id
                 logger.info("uploaded %s -> file_id=%s", attachment_path.name, file_id)
 

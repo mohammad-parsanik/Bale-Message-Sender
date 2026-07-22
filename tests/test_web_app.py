@@ -84,3 +84,46 @@ def test_invalid_test_number_rejected(client: TestClient) -> None:
     client.post("/api/auth/login", json={"username": "admin", "password": "correct horse"})
     response = client.post("/api/test-numbers", json={"phone": "not-a-phone"})
     assert response.status_code == 400
+
+
+def test_bale_settings_seeded_from_environment_on_first_boot(tmp_path: Path) -> None:
+    config = WebConfig(
+        session_secret="test-secret",
+        encryption_key="test-encryption-key",
+        database_path=tmp_path / "app.db",
+        upload_dir=tmp_path / "uploads",
+        log_dir=tmp_path / "logs",
+        admin_username="admin",
+        admin_password="correct horse",
+        bale_bot_id="852830801",
+        bale_api_key="XTmHKjABsvhHK5Nk",
+    )
+    client = TestClient(create_app(config))
+    client.post("/api/auth/login", json={"username": "admin", "password": "correct horse"})
+
+    settings = client.get("/api/settings").json()
+    assert settings["bot_id"] == "852830801"
+    assert settings["has_api_key"] is True
+
+
+def test_env_seed_never_overwrites_a_value_set_from_the_settings_page(tmp_path: Path) -> None:
+    config = WebConfig(
+        session_secret="test-secret",
+        encryption_key="test-encryption-key",
+        database_path=tmp_path / "app.db",
+        upload_dir=tmp_path / "uploads",
+        log_dir=tmp_path / "logs",
+        admin_username="admin",
+        admin_password="correct horse",
+        bale_bot_id="852830801",
+        bale_api_key="XTmHKjABsvhHK5Nk",
+    )
+    client = TestClient(create_app(config))
+    client.post("/api/auth/login", json={"username": "admin", "password": "correct horse"})
+    client.put("/api/settings", json={"bot_id": "999999999"})
+
+    # Simulate a restart: same database, a fresh app/session with the same
+    # env-provided settings.
+    restarted = TestClient(create_app(config))
+    restarted.post("/api/auth/login", json={"username": "admin", "password": "correct horse"})
+    assert restarted.get("/api/settings").json()["bot_id"] == "999999999"

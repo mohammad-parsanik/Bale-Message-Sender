@@ -196,7 +196,7 @@ def test_full_specialized_flow_with_shared_file_dedup(client: TestClient, monkey
     uploads: list[str] = []
     sent: list[tuple[str, str | None]] = []
 
-    def fake_upload(self, path):
+    def fake_upload(self, path, filename=None):
         uploads.append(path.name)
         return f"file-{path.name}"
 

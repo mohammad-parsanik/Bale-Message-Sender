@@ -196,7 +196,12 @@ def _test_message(db, run: Run) -> Message:
     text and resolved attachment — a true preview of what row 1 will receive.
     """
     if run.attachment_column is None:
-        return Message(text=run.text, attachment=resolve_attachment(db, run))
+        asset = resolve_attachment(db, run)
+        return Message(
+            text=run.text,
+            attachment=Path(asset.stored_path) if asset else None,
+            attachment_name=asset.original_name if asset else None,
+        )
 
     first_row = db.execute(
         select(ListRow).where(ListRow.list_id == run.list_id).limit(1)

@@ -12,6 +12,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from .auth import bootstrap_admin
 from .auth import router as auth_router
+from .bale_settings import bootstrap_bale_settings
 from .config import WebConfig, load_web_config
 from .db import init_db
 from .retention import start_retention_thread
@@ -42,6 +43,7 @@ def create_app(config: WebConfig | None = None) -> FastAPI:
     session_factory = init_db(config)
     with session_factory() as session:
         bootstrap_admin(session, config)
+        bootstrap_bale_settings(session, config)
 
     run_manager = RunManager(session_factory, config)
     start_retention_thread(session_factory, config)

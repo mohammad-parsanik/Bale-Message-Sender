@@ -58,8 +58,13 @@ class BaleClient:
 
     # -- public API --------------------------------------------------------
 
-    def upload_file(self, path: Path) -> str:
-        """Upload a local file and return its file_id."""
+    def upload_file(self, path: Path, filename: str | None = None) -> str:
+        """Upload a local file and return its file_id.
+
+        ``filename`` overrides the name reported to Bale (and shown to the
+        recipient) when it differs from the file's on-disk name — e.g.
+        uploads stored under a collision-proof random name.
+        """
         if not path.is_file():
             raise FileNotFoundError(path)
 
@@ -67,7 +72,7 @@ class BaleClient:
             result = self._post(
                 self._settings.upload_url,
                 headers={"api-access-key": self._settings.api_key},
-                files={"file": (path.name, handle)},
+                files={"file": (filename or path.name, handle)},
             )
 
         file_id = result.get("file_id")
