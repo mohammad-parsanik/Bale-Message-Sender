@@ -8,6 +8,13 @@ dependencies = [
     "requests>=2.31",
     "openpyxl>=3.1",
     "python-dotenv>=1.0",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "sqlalchemy>=2.0",
+    "bcrypt>=4.2",
+    "itsdangerous>=2.2",
+    "cryptography>=43.0",
+    "python-multipart>=0.0.12",
 ]
 
 [project.optional-dependencies]
@@ -22,6 +29,10 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# FastAPI's Depends(...) is meant to be called in argument defaults.
+"src/bale_message_sender/web/**" = ["B008"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

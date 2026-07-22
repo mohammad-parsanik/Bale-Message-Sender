@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from string import Template
 
@@ -72,7 +72,7 @@ class Ledger:
             "phone": phone,
             "status": status,
             "detail": detail,
-            "at": datetime.now(timezone.utc).isoformat(),
+            "at": datetime.now(UTC).isoformat(),
         }
         with self._path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -121,6 +121,8 @@ def run_campaign(
             result.failed += 1
 
         if index % 50 == 0:
-            logger.info("progress %d/%d (sent=%d failed=%d)", index, total, result.sent, result.failed)
+            logger.info(
+                "progress %d/%d (sent=%d failed=%d)", index, total, result.sent, result.failed
+            )
 
     return result

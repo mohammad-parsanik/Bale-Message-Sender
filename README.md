@@ -186,10 +186,36 @@ mypy            # types
 ```
 run.py           entry point: python run.py --help
 src/bale_message_sender/
-  config.py      env-based settings
-  client.py      Bale API calls, retries, rate limiting
-  recipients.py  spreadsheet loading, phone normalisation, dedup
-  campaign.py    templating, resume ledger, batch loop
+  core/          config.py, client.py, recipients.py, campaign.py — shared by the CLI and the web panel
+  web/           FastAPI app, auth, SQLite models, routes (see below)
   cli.py         argument parsing, confirmation prompt
+frontend/        React + TypeScript panel UI
 tests/
 ```
+
+## Web panel (in progress)
+
+A browser panel wrapping the same `core/` logic is being built; see
+[PLAN.md](PLAN.md) for the full design and build phases, and
+[CLAUDE.md](CLAUDE.md) for the conventions it follows. So far: single shared
+login, and a Settings page for the Bale API key/bot id and the test-number
+list.
+
+Run it locally without Docker:
+
+```bash
+cp .env.example .env   # fill in BALE_SESSION_SECRET, BALE_ENCRYPTION_KEY, BALE_ADMIN_PASSWORD
+cd frontend && npm install && npm run build && cd ..
+uv pip install --python .venv -e .   # or see pyproject.toml for the web extras
+.venv/bin/uvicorn bale_message_sender.web.app:create_app --factory --app-dir src
+```
+
+Or with Docker, which builds the frontend and serves everything from one container:
+
+```bash
+cp .env.example .env   # fill in BALE_SESSION_SECRET, BALE_ENCRYPTION_KEY, BALE_ADMIN_PASSWORD
+docker compose up --build
+```
+
+The panel is then at `http://localhost:8000`, backed by a `bale-data` Docker
+volume holding the SQLite database, uploads and logs.
