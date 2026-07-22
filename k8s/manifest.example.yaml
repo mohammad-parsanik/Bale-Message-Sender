@@ -1,0 +1,160 @@
+# Template: copy to manifest.local.yaml (already gitignored), fill in the
+# real values below, then `kubectl apply -f k8s/manifest.local.yaml`.
+# Never commit a copy with real values filled in.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: bale-message-sender
+  name: bale-message-sender
+spec:
+  # MUST stay 1. State lives in a single SQLite file on the PVC below —
+  # SQLite is single-writer, and the app also enforces "one active real run
+  # at a time" against Bale's own per-bot contact limit (error code:21).
+  # Running more than one replica risks DB locking errors and duplicate or
+  # overlapping sends.
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bale-message-sender
+  # Recreate, not RollingUpdate: the PVC is ReadWriteOnce, so a second pod
+  # can't mount /app/data until the first one is fully terminated.
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: bale-message-sender
+        name: bale-message-sender
+    spec:
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - env:
+              # Signs the session cookie. Must stay stable across restarts
+              # or every logged-in user is booted out. Generate with:
+              #   python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+            - name: BALE_SESSION_SECRET
+              value: "REPLACE_ME"
+              # Encrypts the Bale API key at rest in the database. Same
+              # generation command as above. Keep it stable — changing it
+              # locks out the stored key.
+            - name: BALE_ENCRYPTION_KEY
+              value: "REPLACE_ME"
+              # Single shared panel login, created on first boot only.
+            - name: BALE_ADMIN_USERNAME
+              value: admin
+            - name: BALE_ADMIN_PASSWORD
+              value: "REPLACE_ME"
+              # Bot id + API key from Bale's business panel
+              # (business.bale.ai), not a regular bot token. Seeds the
+              # panel's Settings on first boot only — the Settings page is
+              # the source of truth afterwards, a restart never overwrites
+              # it (see web/bale_settings.py:bootstrap_bale_settings).
+              # Optional: leave blank and set these from Settings instead.
+            - name: BALE_BOT_ID
+              value: "REPLACE_ME"
+            - name: BALE_API_KEY
+              value: "REPLACE_ME"
+              # Turn on only once the Ingress below actually terminates
+              # TLS — otherwise the browser won't send the session cookie
+              # back and login will silently fail.
+            - name: BALE_COOKIE_SECURE
+              value: "false"
+              # Days before an uploaded spreadsheet/attachment/bundle (raw
+              # PII) is purged; lists/runs/results/reports are kept
+              # regardless. See CLAUDE.md "PII & secrets".
+            - name: BALE_ASSET_RETENTION_DAYS
+              value: "30"
+          image: mparsanik/bale-message-sender:latest
+          # :latest is mutable — for a reproducible rollout, pin this to the
+          # digest printed by `docker push` instead, e.g.
+          # mparsanik/bale-message-sender@sha256:...
+          imagePullPolicy: Always
+          name: bale-message-sender
+          ports:
+            - containerPort: 8000
+              name: http
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          resources:
+            # Starting point — tune against actual usage. The panel itself
+            # is lightweight; pandas/openpyxl spike briefly on large
+            # spreadsheet uploads.
+            limits:
+              cpu: 500m
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 256Mi
+          volumeMounts:
+            - mountPath: /app/data
+              name: bale-data
+      restartPolicy: Always
+      volumes:
+        - name: bale-data
+          persistentVolumeClaim:
+            claimName: bale-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: bale-message-sender
+  name: bale-message-sender
+spec:
+  ports:
+    - name: http
+      port: 80
+      protocol: TCP
+      targetPort: http
+  selector:
+    app: bale-message-sender
+  type: ClusterIP
+---
+# Replace host with your actual domain (Arvan-assigned or custom) before
+# applying.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: bale-message-sender-ingress
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: REPLACE_WITH_YOUR_DOMAIN
+      http:
+        paths:
+          - backend:
+              service:
+                name: bale-message-sender
+                port:
+                  number: 80
+            path: /
+            pathType: Prefix
+---
+# Holds the SQLite database, uploaded spreadsheets/attachments and logs.
+# ReadWriteOnce is fine — only one replica ever runs against this volume.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bale-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  # Uncomment and set to your cluster's storage class if the default isn't
+  # what you want:
+  # storageClassName: standard

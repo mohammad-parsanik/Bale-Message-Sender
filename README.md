@@ -266,3 +266,48 @@ session/encryption secrets and admin bootstrap credentials from Phase 0:
 | `BALE_ASSET_RETENTION_DAYS` | `30` | Days before an uploaded spreadsheet/attachment/bundle is deleted (a background task checks hourly). Lists/runs/results/reports are kept regardless — only the raw uploaded files, which hold the PII, are purged. `0` disables purging. |
 | `BALE_COOKIE_SECURE` | `false` | Marks the session cookie Secure (HTTPS-only). Turn on once the panel is served over HTTPS — over plain HTTP it would silently block login. |
 | `BALE_DATA_DIR` | `data/web` | Where the database, uploads and logs live. |
+
+The bot id and API key are normally entered on the Settings page after
+logging in, and stored (encrypted, for the key) in the database. If
+`BALE_BOT_ID`/`BALE_API_KEY` are set in the container's environment, the
+panel seeds Settings from them on first boot instead — a convenience for
+Docker/Kubernetes deploys so a fresh rollout isn't left unconfigured. Only
+whichever field is still unset in the database gets filled in; a value
+already set from the Settings page is never overwritten by a restart.
+
+### Kubernetes
+
+The published image is [`mparsanik/bale-message-sender`](https://hub.docker.com/r/mparsanik/bale-message-sender)
+on Docker Hub. A single manifest in `k8s/` bundles Deployment, Service,
+Ingress and PVC — copy the committed template, fill in real values, and
+apply the copy:
+
+```bash
+cp k8s/manifest.example.yaml k8s/manifest.local.yaml   # already gitignored
+$EDITOR k8s/manifest.local.yaml   # fill in the REPLACE_ME values and the Ingress host
+kubectl apply -f k8s/manifest.local.yaml
+```
+
+**Never commit `k8s/manifest.local.yaml`** — unlike the Secret-based setup
+some clusters use, this manifest inlines `BALE_API_KEY`, `BALE_SESSION_SECRET`,
+`BALE_ENCRYPTION_KEY` and `BALE_ADMIN_PASSWORD` directly as env values, so the
+filled-in copy holds real credentials. `.gitignore` already excludes it by
+name; only `k8s/manifest.example.yaml` (placeholders) is tracked.
+
+Two things are non-negotiable given the SQLite backend (see `CLAUDE.md` →
+Architecture):
+
+- **`replicas: 1`, `strategy: Recreate`.** SQLite is single-writer, and the
+  app also enforces "one active real run at a time" against Bale's own
+  per-bot contact limit. Do not scale this deployment horizontally.
+- **The PVC (`bale-data`) is `ReadWriteOnce`,** holding the SQLite database,
+  uploads and logs — consistent with only one replica ever mounting it.
+
+`BALE_BOT_ID`/`BALE_API_KEY` in the manifest seed the panel's Settings on
+first boot only (`bootstrap_bale_settings`) — the Settings page remains the
+source of truth afterwards, so editing them there survives a pod restart.
+
+The Service is `ClusterIP`, fronted by the Ingress in the same manifest
+(`ingressClassName: nginx`) — set `spec.rules[0].host` to your actual domain
+before applying, and turn `BALE_COOKIE_SECURE` on only once that Ingress is
+actually terminating TLS.

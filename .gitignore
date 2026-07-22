@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+k8s/manifest.local.yaml
 
 # Personal data — recipient lists, report cards, national IDs.
 # Never commit anything under these paths.
