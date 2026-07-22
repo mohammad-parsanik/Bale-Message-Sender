@@ -18,15 +18,25 @@ touching the `web/` or `frontend/` layers, and keep it in sync when scope change
 
 - Recipient lists hold names, phone numbers, and national IDs of minors. `data/`, `logs/`, uploads,
   and all spreadsheets are gitignored — keep it that way. Never paste phone numbers into issues, commits, or shared output.
-- `.env` and the SQLite `app.db` are never committed. The API key is stored encrypted at rest in the panel.
-- Uploaded lists/archives auto-purge after a configurable window (default 30 days); runs/reports are kept.
+- `.env` and the SQLite `app.db` are never committed. The API key is stored encrypted at rest in the panel
+  (`BALE_ENCRYPTION_KEY`); passwords are bcrypt-hashed. Never log a secret value — grep for
+  `password|api_key|secret` near any `logger.*` call before adding one.
+- Uploaded spreadsheets/attachments/bundles auto-purge `BALE_ASSET_RETENTION_DAYS` days after upload
+  (default 30; a background thread checks hourly, see `web/retention.py`) — they hold the raw PII.
+  Lists/runs/results/reports are derived data (already copied into the DB) and are kept regardless;
+  purging is purely time-based, not tied to whether a run using the asset has finished.
+- The session cookie is Secure only when `BALE_COOKIE_SECURE=true` — turn that on once the panel is
+  actually served over HTTPS, it does nothing (and blocks login) over plain HTTP.
 
-## Architecture (target)
+## Architecture
 
 - `src/bale_message_sender/core/` — reusable logic (recipients, client, campaign, config). Shared by CLI and web.
-- `src/bale_message_sender/web/` — FastAPI app, API routes, session auth, in-process worker, SQLite models.
-- `frontend/` — React + TypeScript (Vite), JSON API + SSE for live progress/logs.
-- `run.py` — CLI entry point; a thin wrapper over `core/`. **Must keep working** as the web layer is built.
+- `src/bale_message_sender/web/` — FastAPI app, API routes, session auth, in-process worker (`worker.py`,
+  `message_builder.py`), SQLite models, retention (`retention.py`).
+- `frontend/` — React + TypeScript (Vite), JSON API. Live progress/logs are 1s client-side polling
+  (`GET /runs/{id}` + `/events?since=`), not SSE — see PLAN.md Phase 1 for why.
+- `run.py` — CLI entry point; a thin wrapper over `core/`. Both it and the web panel share `core/`
+  unchanged — **never break the CLI** to add a web-only feature.
 - State lives in SQLite (`app.db`); no external services (no Redis/Celery). See `PLAN.md` for the schema.
 
 ## Code style (see also global `~/.claude/CLAUDE.md`)
@@ -48,6 +58,11 @@ mypy
 
 ## Conventions to hold
 
-- Nothing gets lost: warnings and logs are persisted (per-run `run_events` in DB + per-run log file) as well as streamed to the UI.
-- Reports and retries are derived from the `run_results` ledger, not re-parsed from logs.
-- Reports export `.xlsx` primarily, CSV secondary.
+- Nothing gets lost: warnings and logs are persisted to `run_events` in the DB (not just streamed to the
+  UI), and downloadable on demand as a `.txt` per run. Runs/results/events are kept indefinitely — no
+  auto-purge; only the raw uploaded assets get a retention window (see PII & secrets above).
+- Reports and retries are derived from the `run_results` ledger (including `error_code`/`error_description`,
+  parsed once at write time in `web/ledger.py`), not re-parsed from logs.
+- Reports export `.xlsx` primarily, CSV secondary, per run at `GET /api/runs/{id}/report.xlsx`/`.csv`.
+- A retry creates a **new** run scoped to the failed phones matching the chosen error codes
+  (`Run.parent_run_id` + `retry_error_codes`), rather than mutating the original run.

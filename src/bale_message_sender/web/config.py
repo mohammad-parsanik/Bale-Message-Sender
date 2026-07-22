@@ -28,6 +28,14 @@ class WebConfig:
     #: the first user when the `users` table is empty.
     admin_username: str
     admin_password: str
+    #: Uploaded spreadsheets/attachments/bundles (they hold recipient PII) are
+    #: deleted this many days after upload; lists/runs/results/reports are
+    #: derived data and are kept regardless. <= 0 disables purging.
+    asset_retention_days: int = 30
+    #: Marks the session cookie Secure (HTTPS-only). Off by default so the
+    #: panel works out of the box over plain HTTP (e.g. behind a private
+    #: network); turn on once it's served over HTTPS.
+    cookie_secure: bool = False
 
 
 def _require(name: str) -> str:
@@ -40,6 +48,13 @@ def _require(name: str) -> str:
     return value
 
 
+def _bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw in {"1", "true", "yes", "on"}
+
+
 def load_web_config() -> WebConfig:
     data_dir = Path(os.getenv("BALE_DATA_DIR", str(DEFAULT_DATA_DIR)))
     return WebConfig(
@@ -50,4 +65,6 @@ def load_web_config() -> WebConfig:
         log_dir=data_dir / "logs",
         admin_username=os.getenv("BALE_ADMIN_USERNAME", "admin"),
         admin_password=os.getenv("BALE_ADMIN_PASSWORD", ""),
+        asset_retention_days=int(os.getenv("BALE_ASSET_RETENTION_DAYS", "30")),
+        cookie_secure=_bool("BALE_COOKIE_SECURE", False),
     )

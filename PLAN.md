@@ -124,4 +124,25 @@ secret/session+encryption key via env, volume for `app.db` + `uploads/` + `logs/
   - Default retry selection: code 17 ("not a Bale user") unchecked, everything else checked — confirmed in a real browser run against a stub Bale server that returns both codes.
   - "Log retention" landed as: runs/results/events are kept indefinitely (no auto-purge — that's deliberate, not an oversight) plus a downloadable `.txt` log and `.xlsx`/`.csv` report per run, so a run's record can be archived outside the panel too. Uploaded-asset purging (the actual PII retention concern) is still Phase 4.
   - Verified: 15 new backend tests (error parsing/grouping, retry scoping and validation, report/log downloads and their auth) plus the full suite (55 passed, ruff clean); a real browser walkthrough against a local stub Bale API — real execute producing one success and two distinct failure codes, error-summary grouping, default checkbox state, and a retry correctly scoped to exactly the selected code's one recipient; and a Docker rebuild confirming the new endpoints are routed and auth-gated.
-- **Phase 4** — Hardening: PII retention/cleanup, secret handling, docs, tests.
+- **Phase 4** — ✅ done. Hardening: PII retention/cleanup, secret handling, docs, tests.
+  - Asset retention (the actual PII purge, deferred from Phase 3): `WebConfig.asset_retention_days`
+    (`BALE_ASSET_RETENTION_DAYS`, default 30) plus `web/retention.py` — a daemon thread runs
+    `purge_expired_assets` once at startup and then hourly, deleting `Asset` rows whose `created_at`
+    is past the window along with their underlying file (excel/attachment) or directory (bundle).
+    Purely time-based, independent of whether a run referencing the asset has finished — the default
+    window is far longer than any normal campaign, and lists/runs/results already hold their own copy
+    of everything they need (phone numbers and fields in `list_rows`, results in `run_results`), so a
+    purged asset doesn't break anything already sent or reported. `0` disables purging entirely.
+  - Secret hardening: audited for accidental secret logging (none found — `grep` for
+    `password|api_key|secret` near every `logger.*` call in `web/`); added `BALE_COOKIE_SECURE`
+    (`WebConfig.cookie_secure`, off by default) so the session cookie can be marked Secure once the
+    panel is behind HTTPS, without breaking the plain-HTTP default `docker compose up` path.
+  - Docs: README's web-panel section rewritten to cover every shipped feature (specialized mode,
+    retry, reports, reuse-list, settings) instead of the Phase 0/1 stub; CLAUDE.md's PII/secrets and
+    architecture sections updated from aspirational/"(target)" wording to describe what's actually
+    built (polling not SSE, retention thread, retry-as-new-run); `.env.example` documents the two new
+    variables.
+  - Verified: 5 new tests (purge removes only expired assets across all three asset kinds, disabled
+    at `retention_days=0`, the background thread actually purges on a short interval end-to-end, and
+    the cookie's `Secure` attribute reflects the config flag) plus the full suite (60 passed, ruff
+    clean); a Docker rebuild confirming the retention thread starts cleanly alongside the app.

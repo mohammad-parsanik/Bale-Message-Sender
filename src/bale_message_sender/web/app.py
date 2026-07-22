@@ -14,6 +14,7 @@ from .auth import bootstrap_admin
 from .auth import router as auth_router
 from .config import WebConfig, load_web_config
 from .db import init_db
+from .retention import start_retention_thread
 from .routes.health import router as health_router
 from .routes.lists import router as lists_router
 from .routes.reports import router as reports_router
@@ -43,9 +44,15 @@ def create_app(config: WebConfig | None = None) -> FastAPI:
         bootstrap_admin(session, config)
 
     run_manager = RunManager(session_factory, config)
+    start_retention_thread(session_factory, config)
 
     app = FastAPI(title="Bale Message Sender")
-    app.add_middleware(SessionMiddleware, secret_key=config.session_secret, same_site="lax")
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=config.session_secret,
+        same_site="lax",
+        https_only=config.cookie_secure,
+    )
 
     @app.middleware("http")
     async def attach_db(request: Request, call_next):

@@ -187,19 +187,54 @@ mypy            # types
 run.py           entry point: python run.py --help
 src/bale_message_sender/
   core/          config.py, client.py, recipients.py, campaign.py — shared by the CLI and the web panel
-  web/           FastAPI app, auth, SQLite models, routes (see below)
+  web/           FastAPI app, auth, SQLite models, routes, retention — see CLAUDE.md
   cli.py         argument parsing, confirmation prompt
 frontend/        React + TypeScript panel UI
 tests/
 ```
 
-## Web panel (in progress)
+## Web panel
 
-A browser panel wrapping the same `core/` logic is being built; see
-[PLAN.md](PLAN.md) for the full design and build phases, and
-[CLAUDE.md](CLAUDE.md) for the conventions it follows. So far: single shared
-login, and a Settings page for the Bale API key/bot id and the test-number
-list.
+A browser panel wraps the same `core/` logic as the CLI — the safety flow,
+phone normalisation and templating are unchanged, just driven from a browser
+instead of the terminal. See [PLAN.md](PLAN.md) for the full design and
+[CLAUDE.md](CLAUDE.md) for the conventions it follows.
+
+**Recipients.** Upload one or more spreadsheets and tag each column as a
+phone number, a template field (`$name`, usable in the message text), a
+per-recipient attachment filename, or ignore it. Files are merged into one
+list; standard mode deduplicates phone numbers across every file, with a
+warning per row dropped.
+
+**Specialized mode.** Tag any column as an attachment filename and the list
+switches to specialized mode: deduplication turns off (the same number can
+legitimately repeat, each occurrence with its own file), and Compose lets
+you pick that column plus an uploaded `.zip`/`.rar` bundle whose filenames
+match its values — one file per recipient, not one shared attachment.
+Uploading is validated up front: every filename referenced in the list must
+exist in the bundle before a run can be created, so a typo surfaces
+immediately instead of failing mid-batch. RAR extraction needs the `unar`
+tool (bundled in the Docker image); ZIP works everywhere.
+
+**Compose & send.** Write the message, optionally attach a file (shared, or
+per-recipient in specialized mode), then walk the same three-stage safety
+flow as the CLI: **dry-run** (no credentials needed, shows a rendered
+preview per recipient) → **test send** (to the test numbers configured in
+Settings) → **execute**, gated behind typing the exact pending-recipient
+count. Only one real send runs at a time. Progress and every log line are
+visible live and kept forever in the database — nothing is lost to a closed
+tab or a restart.
+
+**After a run finishes:** download the results as `.xlsx`/`.csv`, download
+the full log as `.txt`, or **retry** — tick which Bale error codes to
+resend (code 17, "not a Bale user", is unticked by default; everything else
+is ticked) and it creates a new run scoped to just those recipients, with
+its own dry-run/test/execute cycle. A **reuse a previous list** panel lets
+a new message skip straight to Compose without re-uploading.
+
+**Settings** holds the Bale bot id, API key (encrypted at rest), and the
+test-number list — all previously `.env`-only, now editable from the panel
+without a restart.
 
 Run it locally without Docker:
 
@@ -219,3 +254,15 @@ docker compose up --build
 
 The panel is then at `http://localhost:8000`, backed by a `bale-data` Docker
 volume holding the SQLite database, uploads and logs.
+
+### Web panel configuration
+
+All panel-specific settings are environment variables; see `.env.example`
+for the full list and generation commands for the secrets. Beyond the
+session/encryption secrets and admin bootstrap credentials from Phase 0:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BALE_ASSET_RETENTION_DAYS` | `30` | Days before an uploaded spreadsheet/attachment/bundle is deleted (a background task checks hourly). Lists/runs/results/reports are kept regardless — only the raw uploaded files, which hold the PII, are purged. `0` disables purging. |
+| `BALE_COOKIE_SECURE` | `false` | Marks the session cookie Secure (HTTPS-only). Turn on once the panel is served over HTTPS — over plain HTTP it would silently block login. |
+| `BALE_DATA_DIR` | `data/web` | Where the database, uploads and logs live. |
