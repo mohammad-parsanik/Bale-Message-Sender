@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 k8s/manifest.local.yaml
+k8s/*kubeconfig*
 
 # Personal data — recipient lists, report cards, national IDs.
 # Never commit anything under these paths.

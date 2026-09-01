@@ -91,13 +91,18 @@ spec:
           resources:
             # Starting point — tune against actual usage. The panel itself
             # is lightweight; pandas/openpyxl spike briefly on large
-            # spreadsheet uploads.
+            # spreadsheet uploads. ephemeral-storage covers the container's
+            # writable layer (logs, temp files) — NOT /app/data, which is
+            # the separate PVC below. Do not set this to 0: kubelet evicts
+            # the pod the instant it writes anything at all.
             limits:
               cpu: 500m
               memory: 512Mi
+              ephemeral-storage: 512Mi
             requests:
               cpu: 100m
               memory: 256Mi
+              ephemeral-storage: 256Mi
           volumeMounts:
             - mountPath: /app/data
               name: bale-data
