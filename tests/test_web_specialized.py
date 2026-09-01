@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from bale_message_sender.core.client import BaleClient
+from bale_message_sender.core.client import BaleClient, BaleError
 from bale_message_sender.web.app import create_app
 from bale_message_sender.web.config import WebConfig
 
@@ -262,3 +262,213 @@ def test_full_specialized_flow_with_shared_file_dedup(client: TestClient, monkey
         "989123456782": "file-shared.jpg",
         "989123456783": "file-other.jpg",
     }
+
+
+def test_repeated_number_confirm_count_matches_and_every_occurrence_sends(
+    client: TestClient, monkeypatch
+) -> None:
+    """The count the panel shows, the count execute demands, and the number of
+    messages actually delivered all agree on a list with a repeated number.
+
+    They used to disagree: the panel offered the occurrence count while execute
+    wanted the distinct-number count, so neither value was accepted and the
+    send could not be started at all.
+    """
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(BaleClient, "upload_file", lambda self, path, filename=None: "file-1")
+    monkeypatch.setattr(
+        BaleClient,
+        "send_message",
+        lambda self, phone, text, file_id=None: (sent.append((phone, text)), "msg-id")[1],
+    )
+
+    client.put("/api/settings", json={"bot_id": "1", "api_key": "secret"})
+    client.post("/api/test-numbers", json={"phone": "09370000000"})
+
+    uploaded = _upload_excel(
+        client,
+        [
+            {"Phone": "09123456781", "Name": "Ali", "School": "Alpha", "File": "clip.mp4"},
+            # Same parent, a second child at a different school: same number,
+            # different message.
+            {"Phone": "09123456781", "Name": "Sara", "School": "Beta", "File": "clip.mp4"},
+            {"Phone": "09123456782", "Name": "Reza", "School": "Gamma", "File": "clip.mp4"},
+        ],
+    )
+    recipient_list = client.post(
+        "/api/lists",
+        json={
+            "name": "repeat",
+            "sources": [
+                {
+                    "asset_id": uploaded["asset_id"],
+                    "phone_columns": ["Phone"],
+                    "field_columns": ["Name", "School"],
+                    "attachment_columns": ["File"],
+                }
+            ],
+        },
+    ).json()
+    bundle = _upload_bundle(client, {"clip.mp4": b"video"})
+
+    run = client.post(
+        "/api/runs",
+        json={
+            "list_id": recipient_list["id"],
+            "text": "Hello $Name from $School",
+            "attachment_column": "File",
+            "bundle_asset_id": bundle["asset_id"],
+        },
+    ).json()
+    assert run["recipient_count"] == 3
+    assert run["pending_count"] == 3
+
+    assert client.post(f"/api/runs/{run['id']}/dry-run").status_code == 200
+    assert client.post(f"/api/runs/{run['id']}/test").status_code == 200
+
+    execute = client.post(f"/api/runs/{run['id']}/execute", json={"confirm_count": 3})
+    assert execute.status_code == 200, execute.text
+
+    for _ in range(50):
+        status = client.get(f"/api/runs/{run['id']}").json()
+        if status["status"] in ("done", "failed"):
+            break
+        time.sleep(0.1)
+    assert status["status"] == "done"
+    assert status["sent_count"] == 3
+    assert status["skipped_count"] == 0
+    assert status["pending_count"] == 0
+
+    # Both children's messages went out, each rendered with its own fields.
+    assert sent[1:] == [
+        ("989123456781", "Hello Ali from Alpha"),
+        ("989123456781", "Hello Sara from Beta"),
+        ("989123456782", "Hello Reza from Gamma"),
+    ]
+
+
+def test_execute_rejects_the_old_deduped_count(client: TestClient, monkeypatch) -> None:
+    """Guard against the fix regressing back to a distinct-number count."""
+    monkeypatch.setattr(BaleClient, "upload_file", lambda self, path, filename=None: "file-1")
+    monkeypatch.setattr(BaleClient, "send_message", lambda self, phone, text, file_id=None: "m")
+
+    client.put("/api/settings", json={"bot_id": "1", "api_key": "secret"})
+    recipient_list = _make_specialized_list(
+        client,
+        [
+            {"Phone": "09123456781", "File": "a.jpg"},
+            {"Phone": "09123456781", "File": "b.jpg"},
+        ],
+    )
+    bundle = _upload_bundle(client, {"a.jpg": b"aaa", "b.jpg": b"bbb"})
+    run = client.post(
+        "/api/runs",
+        json={
+            "list_id": recipient_list["id"],
+            "text": "hi",
+            "attachment_column": "File",
+            "bundle_asset_id": bundle["asset_id"],
+        },
+    ).json()
+    client.post(f"/api/runs/{run['id']}/dry-run")
+
+    response = client.post(f"/api/runs/{run['id']}/execute", json={"confirm_count": 1})
+    assert response.status_code == 400
+    assert "(2)" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("failing_child", ["Ali", "Sara"])
+def test_retry_targets_the_failed_occurrence_not_the_whole_number(
+    client: TestClient, monkeypatch, failing_child: str
+) -> None:
+    """A retry must re-send only the occurrence that failed.
+
+    Both rows below share a phone number — one parent, two children at
+    different schools — so a retry keyed on the number alone would send the
+    already-delivered sibling's message a second time. Parametrised over which
+    occurrence fails because selecting by count alone gets the first case right
+    and the second one wrong.
+    """
+    sent: list[tuple[str, str]] = []
+    failing_text = {
+        "Ali": "Hello Ali from Alpha",
+        "Sara": "Hello Sara from Beta",
+    }[failing_child]
+    should_fail = {failing_text}
+
+    def fake_send(self, phone, text, file_id=None):
+        if text in should_fail:
+            raise BaleError(
+                '400: {"error_data":[{"phone_number":"x","code":21,'
+                '"description":"you reached the maximum number of contacts"}]}'
+            )
+        sent.append((phone, text))
+        return "msg-id"
+
+    monkeypatch.setattr(BaleClient, "upload_file", lambda self, path, filename=None: "file-1")
+    monkeypatch.setattr(BaleClient, "send_message", fake_send)
+
+    client.put("/api/settings", json={"bot_id": "1", "api_key": "secret"})
+    uploaded = _upload_excel(
+        client,
+        [
+            {"Phone": "09123456781", "Name": "Ali", "School": "Alpha", "File": "clip.mp4"},
+            {"Phone": "09123456781", "Name": "Sara", "School": "Beta", "File": "clip.mp4"},
+            {"Phone": "09123456782", "Name": "Reza", "School": "Gamma", "File": "clip.mp4"},
+        ],
+    )
+    recipient_list = client.post(
+        "/api/lists",
+        json={
+            "name": "repeat",
+            "sources": [
+                {
+                    "asset_id": uploaded["asset_id"],
+                    "phone_columns": ["Phone"],
+                    "field_columns": ["Name", "School"],
+                    "attachment_columns": ["File"],
+                }
+            ],
+        },
+    ).json()
+    bundle = _upload_bundle(client, {"clip.mp4": b"video"})
+    run = client.post(
+        "/api/runs",
+        json={
+            "list_id": recipient_list["id"],
+            "text": "Hello $Name from $School",
+            "attachment_column": "File",
+            "bundle_asset_id": bundle["asset_id"],
+        },
+    ).json()
+
+    client.post(f"/api/runs/{run['id']}/dry-run")
+    client.post(f"/api/runs/{run['id']}/execute", json={"confirm_count": run["pending_count"]})
+    for _ in range(50):
+        parent = client.get(f"/api/runs/{run['id']}").json()
+        if parent["status"] in ("done", "failed"):
+            break
+        time.sleep(0.1)
+    assert parent["sent_count"] == 2 and parent["failed_count"] == 1
+
+    should_fail.clear()
+    child = client.post(f"/api/runs/{run['id']}/retry", json={"codes": [21]}).json()
+    # Only the one failed occurrence — not both rows sharing that number.
+    assert child["recipient_count"] == 1
+    assert child["pending_count"] == 1
+
+    delivered_before = len(sent)
+    client.post(f"/api/runs/{child['id']}/dry-run")
+    execute = client.post(
+        f"/api/runs/{child['id']}/execute", json={"confirm_count": child["pending_count"]}
+    )
+    assert execute.status_code == 200, execute.text
+    for _ in range(50):
+        status = client.get(f"/api/runs/{child['id']}").json()
+        if status["status"] in ("done", "failed"):
+            break
+        time.sleep(0.1)
+    assert status["status"] == "done"
+
+    # Exactly the failed message, rendered with its own occupant's fields.
+    assert sent[delivered_before:] == [("989123456781", failing_text)]

@@ -113,6 +113,7 @@ export interface Run {
   failed_count: number
   skipped_count: number
   recipient_count: number
+  pending_count: number
   attachment_column: string | null
   parent_run_id: number | null
 }

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
 
@@ -46,7 +47,7 @@ class DbLedger:
         self._db = db
         self._run_id = run_id
         self._batch = batch
-        self._done: set[str] = set()
+        self._done: Counter[str] = Counter()
         if resume:
             rows = db.execute(
                 select(RunResult.phone).where(
@@ -55,14 +56,17 @@ class DbLedger:
                     RunResult.status == "sent",
                 )
             ).scalars()
-            self._done = set(rows)
+            self._done = Counter(rows)
+
+    def sent_count(self, phone: str) -> int:
+        return self._done[phone]
 
     def __contains__(self, phone: str) -> bool:
-        return phone in self._done
+        return self._done[phone] > 0
 
     def record(self, phone: str, status: str, detail: str = "") -> None:
         if status == "sent":
-            self._done.add(phone)
+            self._done[phone] += 1
         error_code, error_description = (
             parse_bale_error(detail) if status == "failed" else (None, None)
         )

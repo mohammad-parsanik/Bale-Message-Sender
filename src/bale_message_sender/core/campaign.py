@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -66,7 +67,7 @@ class Ledger:
         batch, which should resend every time, not just once ever.
         """
         self._path = path
-        self._done: set[str] = set()
+        self._done: Counter[str] = Counter()
         if resume and path.exists():
             for line in path.read_text(encoding="utf-8").splitlines():
                 if not line.strip():
@@ -76,15 +77,26 @@ class Ledger:
                 except json.JSONDecodeError:
                     continue
                 if entry.get("status") == "sent":
-                    self._done.add(entry["phone"])
-            logger.info("ledger %s: %d already delivered", path.name, len(self._done))
+                    self._done[entry["phone"]] += 1
+            logger.info("ledger %s: %d already delivered", path.name, sum(self._done.values()))
+
+    def sent_count(self, phone: str) -> int:
+        """How many messages this ledger has already delivered to ``phone``.
+
+        A count rather than a flag because a list may legitimately hold the
+        same number more than once — specialized mode gives each occurrence
+        its own file and its own template fields, so two rows for one parent
+        are two different messages. Resume has to skip only the occurrences
+        already delivered, not every occurrence of a number that got one.
+        """
+        return self._done[phone]
 
     def __contains__(self, phone: str) -> bool:
-        return phone in self._done
+        return self._done[phone] > 0
 
     def record(self, phone: str, status: str, detail: str = "") -> None:
         if status == "sent":
-            self._done.add(phone)
+            self._done[phone] += 1
         entry = {
             "phone": phone,
             "status": status,
@@ -93,6 +105,26 @@ class Ledger:
         }
         with self._path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def pending_recipients(recipients: list[Recipient], ledger: Ledger) -> list[Recipient]:
+    """The occurrences ``run_campaign`` would actually send, given ``ledger``.
+
+    Anything that shows or confirms a count before sending must go through
+    this rather than filtering on ``phone in ledger``: a number listed more
+    than once owes one message per occurrence, and resume skips only the
+    occurrences already delivered. When the count shown and the count sent
+    are derived separately they drift apart, and the confirmation prompt
+    starts asking for a number that nothing will accept.
+    """
+    seen: Counter[str] = Counter()
+    pending = []
+    for recipient in recipients:
+        seen[recipient.phone] += 1
+        if seen[recipient.phone] <= ledger.sent_count(recipient.phone):
+            continue
+        pending.append(recipient)
+    return pending
 
 
 def run_campaign(
@@ -108,13 +140,13 @@ def run_campaign(
     logs what it would have sent.
     """
     result = Result()
-    total = len(recipients)
+    pending = pending_recipients(recipients, ledger)
+    result.skipped = len(recipients) - len(pending)
+    total = len(pending)
+    if result.skipped:
+        logger.info("resuming: %d already delivered, %d to send", result.skipped, total)
 
-    for index, recipient in enumerate(recipients, start=1):
-        if recipient.phone in ledger:
-            result.skipped += 1
-            continue
-
+    for index, recipient in enumerate(pending, start=1):
         text = message.render(recipient)
 
         if dry_run:

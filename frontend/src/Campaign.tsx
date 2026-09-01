@@ -517,7 +517,10 @@ function RunStep({ run, setRun }: { run: Run; setRun: (r: Run) => void }) {
     }
   }
 
-  const pendingCount = run.recipient_count - run.sent_count
+  // Served by the API rather than derived here: a number listed more than
+  // once owes one message per occurrence, so this is not recipient_count minus
+  // sent_count. The execute endpoint checks against the very same value.
+  const pendingCount = run.pending_count
   const canExecute = run.status === 'dry_run_done' || run.status === 'test_done'
 
   return (
@@ -562,11 +565,11 @@ function RunStep({ run, setRun }: { run: Run; setRun: (r: Run) => void }) {
       {canExecute && run.status !== 'running' && (
         <div className="field-row">
           <label>
-            Type the recipient count ({pendingCount}) to confirm the real send
+            Type the message count ({pendingCount}) to confirm the real send
             <input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} />
           </label>
           <button onClick={runExecute} disabled={busy || Number(confirmText) !== pendingCount}>
-            Send to {pendingCount} recipients
+            Send {pendingCount} messages
           </button>
         </div>
       )}

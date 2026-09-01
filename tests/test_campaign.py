@@ -112,3 +112,60 @@ def test_attachment_name_overrides_the_on_disk_stored_filename(tmp_path, people)
     run_campaign(client, people[:1], message, Ledger(tmp_path / "main.jsonl"), dry_run=False)
 
     assert client.uploaded_filenames == ["vacation-photo.jpg"]
+
+
+def test_repeated_number_gets_one_message_per_occurrence(tmp_path):
+    """A number listed twice with different fields owes two different messages.
+
+    Specialized-mode lists keep every occurrence on purpose (one file and one
+    set of template fields each), so the resume ledger must not collapse them.
+    """
+    client = FakeClient()
+    people = [
+        Recipient("989120000001", {"name": "Ali"}),
+        Recipient("989120000001", {"name": "Sara"}),
+        Recipient("989120000002", {"name": "Reza"}),
+    ]
+    result = run_campaign(
+        client, people, Message("hi $name"), Ledger(tmp_path / "l.jsonl"), dry_run=False
+    )
+
+    assert client.sent == [
+        ("989120000001", "hi Ali"),
+        ("989120000001", "hi Sara"),
+        ("989120000002", "hi Reza"),
+    ]
+    assert (result.sent, result.skipped) == (3, 0)
+
+
+def test_resume_skips_only_the_occurrences_already_delivered(tmp_path):
+    """The resume guarantee, on a list with a repeated number.
+
+    An interrupted run that delivered the first of two messages owed to a
+    number must, on resume, send the second one and only the second one.
+    """
+    path = tmp_path / "l.jsonl"
+    people = [
+        Recipient("989120000001", {"name": "Ali"}),
+        Recipient("989120000001", {"name": "Sara"}),
+        Recipient("989120000002", {"name": "Reza"}),
+    ]
+
+    # First attempt dies after Ali's message: only that occurrence is on record.
+    interrupted = Ledger(path)
+    interrupted.record("989120000001", "sent", "msg-1")
+
+    client = FakeClient()
+    result = run_campaign(client, people, Message("hi $name"), Ledger(path), dry_run=False)
+
+    assert client.sent == [
+        ("989120000001", "hi Sara"),
+        ("989120000002", "hi Reza"),
+    ]
+    assert (result.sent, result.skipped) == (2, 1)
+
+    # And a fully delivered list still resumes to a no-op.
+    again = FakeClient()
+    done = run_campaign(again, people, Message("hi $name"), Ledger(path), dry_run=False)
+    assert again.sent == []
+    assert done.skipped == 3
