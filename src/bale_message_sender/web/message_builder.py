@@ -12,32 +12,77 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..core.campaign import Message
+from ..core.campaign import Message, pending_recipients
 from ..core.recipients import Recipient
+from .ledger import DbLedger
 from .models import Asset, ListRow, Run, RunResult
 from .storage import load_bundle_file_map
 
 
 def load_run_recipients(db: Session, run: Run) -> list[Recipient]:
+    """The recipients of ``run``, in list order.
+
+    For a retry this is the subset of its parent's recipients that failed with
+    one of the chosen error codes — selected by position, not by phone number.
+    A number may appear more than once in a specialized-mode list, each
+    occurrence carrying its own fields and file, and only the occurrences that
+    actually failed should be sent again.
+    """
     rows = db.execute(select(ListRow).where(ListRow.list_id == run.list_id)).scalars().all()
+    recipients = [Recipient(phone=row.phone, fields=row.fields) for row in rows]
 
     if run.parent_run_id is not None and run.retry_error_codes:
-        allowed = _phones_failed_with_codes(db, run.parent_run_id, run.retry_error_codes)
-        rows = [row for row in rows if row.phone in allowed]
+        parent = db.get(Run, run.parent_run_id)
+        if parent is None:
+            return []
+        # Recurse: a retry of a retry must be positioned against the list its
+        # own parent sent, not against the full recipient list.
+        parent_recipients = load_run_recipients(db, parent)
+        failed = _failed_positions(db, parent.id, run.retry_error_codes)
+        return [r for index, r in enumerate(parent_recipients) if index in failed]
 
-    return [Recipient(phone=row.phone, fields=row.fields) for row in rows]
+    return recipients
 
 
-def _phones_failed_with_codes(db: Session, parent_run_id: int, codes: list[int]) -> set[str]:
+def pending_recipient_count(
+    db: Session, run: Run, recipients: list[Recipient] | None = None
+) -> int:
+    """How many messages a real batch still owes — the number the execute
+    endpoint demands as confirmation, and the number the panel tells the user
+    to type.
+
+    Deliberately answered by the same ``pending_recipients`` the worker uses to
+    decide what to send, against the same ledger. When the two were derived
+    separately they disagreed on any list holding a repeated number: the panel
+    offered the occurrence count, execute wanted the distinct-number count, and
+    no value the user could type satisfied both.
+    """
+    if recipients is None:
+        recipients = load_run_recipients(db, run)
+    ledger = DbLedger(db, run.id, batch="real", resume=True)
+    return len(pending_recipients(recipients, ledger))
+
+
+def _failed_positions(db: Session, parent_run_id: int, codes: list[int]) -> set[int]:
+    """Positions in the parent's recipient list that failed with one of ``codes``.
+
+    Relies on the parent's real-batch results being one row per recipient, in
+    send order — which holds because ``execute`` refuses to run a run twice
+    (it demands a status of dry_run_done/test_done, and a finished run is
+    "done"), so nothing ever appends a second row for the same recipient.
+    Matching on position rather than on the phone number is what keeps a retry
+    from re-sending a message that a repeated number already received.
+    """
     rows = db.execute(
-        select(RunResult.phone).where(
-            RunResult.run_id == parent_run_id,
-            RunResult.batch == "real",
-            RunResult.status == "failed",
-            RunResult.error_code.in_(codes),
-        )
-    ).scalars()
-    return set(rows)
+        select(RunResult.status, RunResult.error_code)
+        .where(RunResult.run_id == parent_run_id, RunResult.batch == "real")
+        .order_by(RunResult.id)
+    ).all()
+    return {
+        index
+        for index, (status, error_code) in enumerate(rows)
+        if status == "failed" and error_code in codes
+    }
 
 
 def resolve_attachment(db: Session, run: Run) -> Asset | None:

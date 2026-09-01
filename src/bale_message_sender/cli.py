@@ -7,7 +7,7 @@ import logging
 import sys
 from pathlib import Path
 
-from .core.campaign import Ledger, Message, run_campaign
+from .core.campaign import Ledger, Message, pending_recipients, run_campaign
 from .core.client import BaleClient
 from .core.config import ConfigError, Settings, load_settings
 from .core.recipients import Recipient, load_recipients
@@ -111,7 +111,9 @@ def main(argv: list[str] | None = None) -> int:
 
     args.ledger.parent.mkdir(parents=True, exist_ok=True)
     ledger = Ledger(args.ledger)
-    pending = [r for r in recipients if r.phone not in ledger]
+    # Same helper run_campaign uses, so the count confirmed below is exactly
+    # the number of messages that will go out.
+    pending = pending_recipients(recipients, ledger)
 
     log.info(
         "%d recipients loaded, %d pending, mode=%s",

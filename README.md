@@ -220,8 +220,10 @@ tool (bundled in the Docker image); ZIP works everywhere.
 per-recipient in specialized mode), then walk the same three-stage safety
 flow as the CLI: **dry-run** (no credentials needed, shows a rendered
 preview per recipient) → **test send** (to the test numbers configured in
-Settings) → **execute**, gated behind typing the exact pending-recipient
-count. Only one real send runs at a time. Progress and every log line are
+Settings) → **execute**, gated behind typing the exact number of messages
+still to send. In specialized mode that is a count of rows, not of distinct
+numbers: a number listed twice owes two messages, each with its own fields
+and file. Only one real send runs at a time. Progress and every log line are
 visible live and kept forever in the database — nothing is lost to a closed
 tab or a restart.
 
@@ -229,7 +231,9 @@ tab or a restart.
 the full log as `.txt`, or **retry** — tick which Bale error codes to
 resend (code 17, "not a Bale user", is unticked by default; everything else
 is ticked) and it creates a new run scoped to just those recipients, with
-its own dry-run/test/execute cycle. A **reuse a previous list** panel lets
+its own dry-run/test/execute cycle. Where a number repeats, only the
+occurrence that actually failed is re-sent — a sibling's delivered message
+is never sent twice. A **reuse a previous list** panel lets
 a new message skip straight to Compose without re-uploading.
 
 **Settings** holds the Bale bot id, API key (encrypted at rest), and the

@@ -69,5 +69,15 @@ mypy
 - Reports and retries are derived from the `run_results` ledger (including `error_code`/`error_description`,
   parsed once at write time in `web/ledger.py`), not re-parsed from logs.
 - Reports export `.xlsx` primarily, CSV secondary, per run at `GET /api/runs/{id}/report.xlsx`/`.csv`.
-- A retry creates a **new** run scoped to the failed phones matching the chosen error codes
-  (`Run.parent_run_id` + `retry_error_codes`), rather than mutating the original run.
+- A retry creates a **new** run scoped to the failed recipients matching the chosen error codes
+  (`Run.parent_run_id` + `retry_error_codes`), rather than mutating the original run. It selects
+  them by **position** in the parent's recipient list, not by phone number: specialized-mode lists
+  may hold the same number more than once, and only the occurrence that actually failed may be
+  re-sent. This relies on `execute` refusing to run a run twice, which keeps a run's real results
+  at one row per recipient, in send order.
+- **A repeated number owes one message per occurrence**, everywhere: the resume ledger counts sends
+  per number rather than flagging them (`Ledger.sent_count`), and the execute confirmation asks for
+  the message count, not the distinct-number count. Anything that displays or confirms that number
+  must go through `core.campaign.pending_recipients` / `web.message_builder.pending_recipient_count`
+  — the panel and the API deriving it separately is exactly what once made the confirmation box
+  impossible to satisfy.

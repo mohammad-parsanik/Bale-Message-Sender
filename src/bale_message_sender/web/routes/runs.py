@@ -22,7 +22,13 @@ from ...core.recipients import Recipient
 from ..auth import get_current_user
 from ..bale_settings import SettingsNotConfigured, load_core_settings
 from ..ledger import DbLedger, capture_logs
-from ..message_builder import BundleNotFound, build_message, load_run_recipients, resolve_attachment
+from ..message_builder import (
+    BundleNotFound,
+    build_message,
+    load_run_recipients,
+    pending_recipient_count,
+    resolve_attachment,
+)
 from ..models import Asset, ListRow, RecipientList, Run, RunEvent, RunResult
 from ..storage import load_bundle_file_map
 from ..worker import RunAlreadyActive
@@ -53,11 +59,17 @@ class RunOut(BaseModel):
     failed_count: int
     skipped_count: int
     recipient_count: int
+    #: Messages still owed on the real batch, and the value ``execute`` wants
+    #: back as ``confirm_count``. Not derivable from the counts above — a
+    #: repeated number owes one message per occurrence — so it is served
+    #: rather than recomputed in the client.
+    pending_count: int
     attachment_column: str | None = None
     parent_run_id: int | None = None
 
 
 def _run_out(db, run: Run) -> RunOut:
+    recipients = load_run_recipients(db, run)
     return RunOut(
         id=run.id,
         list_id=run.list_id,
@@ -66,7 +78,8 @@ def _run_out(db, run: Run) -> RunOut:
         sent_count=run.sent_count,
         failed_count=run.failed_count,
         skipped_count=run.skipped_count,
-        recipient_count=len(load_run_recipients(db, run)),
+        recipient_count=len(recipients),
+        pending_count=pending_recipient_count(db, run, recipients),
         attachment_column=run.attachment_column,
         parent_run_id=run.parent_run_id,
     )
@@ -323,15 +336,7 @@ def execute(run_id: int, payload: ExecuteRequest, request: Request) -> ExecuteOu
     if not settings.test_numbers and run.status not in ("dry_run_done", "test_done"):
         raise HTTPException(status_code=400, detail="run a dry run first")
 
-    already_sent = set(
-        db.execute(
-            select(RunResult.phone).where(
-                RunResult.run_id == run_id, RunResult.batch == "real", RunResult.status == "sent"
-            )
-        ).scalars()
-    )
-    run_phones = {r.phone for r in load_run_recipients(db, run)}
-    pending_count = len(run_phones - already_sent)
+    pending_count = pending_recipient_count(db, run)
 
     if payload.confirm_count != pending_count:
         raise HTTPException(
