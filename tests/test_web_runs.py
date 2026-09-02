@@ -219,3 +219,55 @@ def test_second_execute_while_one_is_running_is_rejected(client: TestClient, mon
         if client.get(f"/api/runs/{run['id']}").json()["status"] in ("done", "failed"):
             break
         time.sleep(0.1)
+
+
+def test_progress_counts_move_while_the_run_is_still_running(
+    client: TestClient, monkeypatch
+) -> None:
+    """The panel's progress bar reads sent_count/failed_count off GET /runs/{id}.
+
+    Those are worker fields written only when the batch finishes, so a run in
+    flight used to report 0/0 the whole way and the bar sat empty until there
+    was nothing left to watch. While running they come from the ledger instead.
+    """
+    import threading
+
+    second_started = threading.Event()
+    release = threading.Event()
+    calls: list[str] = []
+
+    def gated_send(self, phone, text, file_id=None):
+        calls.append(phone)
+        if len(calls) == 2:  # the first recipient's ledger row is committed by now
+            second_started.set()
+            release.wait(timeout=5)
+        return "id"
+
+    monkeypatch.setattr(BaleClient, "send_message", gated_send)
+    client.put("/api/settings", json={"bot_id": "1", "api_key": "secret"})
+
+    list_id = _make_list(
+        client, [{"Phone": "09123456781"}, {"Phone": "09123456782"}, {"Phone": "09123456783"}]
+    )
+    run = client.post("/api/runs", json={"list_id": list_id, "text": "hi"}).json()
+    client.post(f"/api/runs/{run['id']}/dry-run")
+
+    try:
+        started = client.post(f"/api/runs/{run['id']}/execute", json={"confirm_count": 3})
+        assert started.status_code == 200, started.text
+        assert second_started.wait(timeout=5)
+
+        status = client.get(f"/api/runs/{run['id']}").json()
+        assert status["status"] == "running"
+        assert status["sent_count"] == 1
+        assert status["failed_count"] == 0
+    finally:
+        release.set()
+
+    for _ in range(50):
+        status = client.get(f"/api/runs/{run['id']}").json()
+        if status["status"] in ("done", "failed"):
+            break
+        time.sleep(0.1)
+    assert status["status"] == "done"
+    assert status["sent_count"] == 3

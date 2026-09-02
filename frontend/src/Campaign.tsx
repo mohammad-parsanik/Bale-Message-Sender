@@ -456,13 +456,22 @@ function RunStep({ run, setRun }: { run: Run; setRun: (r: Run) => void }) {
     return updated
   }
 
+  // Kept in a ref, not read off `events`: the interval callback closes over the
+  // render that started it, so a state read here would stay at the first
+  // value, ask for everything since id 0 every second, and append the whole
+  // log again on every tick. RunStep is keyed by run.id, so this remounts
+  // (and resets) with the run.
+  const lastEventId = useRef(0)
+
   useEffect(() => {
     if (run.status !== 'running') return
     const interval = setInterval(async () => {
       const updated = await refresh()
-      const lastId = events.length ? events[events.length - 1].id : 0
-      const newEvents = await api.getEvents(run.id, lastId)
-      if (newEvents.length) setEvents((prev) => [...prev, ...newEvents])
+      const newEvents = await api.getEvents(run.id, lastEventId.current)
+      if (newEvents.length) {
+        lastEventId.current = newEvents[newEvents.length - 1].id
+        setEvents((prev) => [...prev, ...newEvents])
+      }
       if (updated.status !== 'running') clearInterval(interval)
     }, 1000)
     return () => clearInterval(interval)

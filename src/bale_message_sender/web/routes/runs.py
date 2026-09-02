@@ -13,7 +13,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ...core.campaign import Message, run_campaign
 from ...core.client import BaleClient
@@ -68,15 +68,38 @@ class RunOut(BaseModel):
     parent_run_id: int | None = None
 
 
+def _live_counts(db, run_id: int) -> tuple[int, int]:
+    """Sent/failed so far on the real batch, from the ledger.
+
+    ``Run.sent_count``/``failed_count`` are only written when the worker
+    finishes, so while a run is in flight they are both still 0 — the panel's
+    progress bar sat at zero for the whole batch and only moved once there was
+    nothing left to watch. The ledger is written per recipient as the send
+    happens, and (unlike the worker's end-of-run totals) already includes rows
+    from an interrupted earlier attempt that resume skipped, so these count
+    against the full recipient list.
+    """
+    rows = db.execute(
+        select(RunResult.status, func.count())
+        .where(RunResult.run_id == run_id, RunResult.batch == "real")
+        .group_by(RunResult.status)
+    ).all()
+    counts = dict(rows)
+    return counts.get("sent", 0), counts.get("failed", 0)
+
+
 def _run_out(db, run: Run) -> RunOut:
     recipients = load_run_recipients(db, run)
+    sent, failed = (
+        _live_counts(db, run.id) if run.status == "running" else (run.sent_count, run.failed_count)
+    )
     return RunOut(
         id=run.id,
         list_id=run.list_id,
         text=run.text,
         status=run.status,
-        sent_count=run.sent_count,
-        failed_count=run.failed_count,
+        sent_count=sent,
+        failed_count=failed,
         skipped_count=run.skipped_count,
         recipient_count=len(recipients),
         pending_count=pending_recipient_count(db, run, recipients),
