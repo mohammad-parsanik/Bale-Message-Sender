@@ -17,6 +17,23 @@ class BaleError(RuntimeError):
     """Raised when the API rejects a request in a non-retryable way."""
 
 
+def _rewind_files(files: dict | None) -> None:
+    """Return every file handle to the start before another attempt.
+
+    ``requests`` reads each handle to EOF while sending, so re-posting the
+    same ``files`` mapping would upload an empty body — which Bale answers
+    with ``400 "Failed to Parse Request"``, and ``_post`` treats 400 as
+    permanent and gives up. A timed-out upload of a large attachment is
+    exactly the case the retry exists for, so it must start from byte zero.
+    """
+    if not files:
+        return
+    for value in files.values():
+        handle = value[1] if isinstance(value, tuple) else value
+        if hasattr(handle, "seek"):
+            handle.seek(0)
+
+
 class BaleClient:
     def __init__(self, settings: Settings, session: requests.Session | None = None) -> None:
         self._settings = settings
@@ -36,13 +53,14 @@ class BaleClient:
             time.sleep(min_gap - elapsed)
         self._last_send_at = time.monotonic()
 
-    def _post(self, url: str, **kwargs) -> dict:
+    def _post(self, url: str, timeout: float | None = None, **kwargs) -> dict:
         last_exc: Exception | None = None
         for attempt in range(1, self._settings.max_retries + 1):
             self._throttle()
+            _rewind_files(kwargs.get("files"))
             try:
                 response = self._session.post(
-                    url, timeout=self._settings.request_timeout, **kwargs
+                    url, timeout=timeout or self._settings.request_timeout, **kwargs
                 )
                 # 4xx other than rate limiting will not succeed on retry.
                 if 400 <= response.status_code < 500 and response.status_code != 429:
@@ -71,6 +89,10 @@ class BaleClient:
         with path.open("rb") as handle:
             result = self._post(
                 self._settings.upload_url,
+                # Attachments are whole files (a 15 MB video is normal), not a
+                # few hundred bytes of JSON — they need their own, far longer
+                # budget than the per-message timeout.
+                timeout=self._settings.upload_timeout,
                 headers={"api-access-key": self._settings.api_key},
                 files={"file": (filename or path.name, handle)},
             )
@@ -80,9 +102,7 @@ class BaleClient:
             raise BaleError(f"upload returned no file_id: {result}")
         return file_id
 
-    def send_message(
-        self, phone_number: str, text: str, file_id: str | None = None
-    ) -> str:
+    def send_message(self, phone_number: str, text: str, file_id: str | None = None) -> str:
         """Send a message to one phone number. Returns the message id."""
         message: dict[str, str] = {"text": text}
         if file_id:

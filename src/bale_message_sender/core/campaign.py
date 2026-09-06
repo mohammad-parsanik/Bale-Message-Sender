@@ -37,6 +37,11 @@ class Message:
     #: so a file already uploaded (e.g. for an earlier recipient, or the test
     #: batch before the real batch) is never uploaded twice.
     _file_ids: dict[Path, str] = field(default_factory=dict)
+    #: The mirror of ``_file_ids`` for uploads that failed, so a broken
+    #: attachment is attempted once rather than once per recipient — with a
+    #: shared attachment that would otherwise mean re-pushing the same
+    #: unsendable file thousands of times.
+    _upload_failures: dict[Path, str] = field(default_factory=dict)
 
     def render(self, recipient: Recipient) -> str:
         if "$" not in self.text:
@@ -127,6 +132,32 @@ def pending_recipients(recipients: list[Recipient], ledger: Ledger) -> list[Reci
     return pending
 
 
+def _file_id_for(client: BaleClient, message: Message, path: Path) -> str:
+    """Upload ``path`` at most once, whether it succeeds or fails.
+
+    Raises ``BaleError`` on failure — including for later recipients sharing
+    the path, which get the first attempt's error rather than an upload of
+    their own.
+    """
+    file_id = message._file_ids.get(path)
+    if file_id is not None:
+        return file_id
+
+    previous_failure = message._upload_failures.get(path)
+    if previous_failure is not None:
+        raise BaleError(previous_failure)
+
+    try:
+        file_id = client.upload_file(path, message.attachment_name)
+    except (BaleError, OSError) as exc:
+        message._upload_failures[path] = str(exc)
+        raise BaleError(str(exc)) from exc
+
+    message._file_ids[path] = file_id
+    logger.info("uploaded %s -> file_id=%s", path.name, file_id)
+    return file_id
+
+
 def run_campaign(
     client: BaleClient,
     recipients: list[Recipient],
@@ -155,15 +186,15 @@ def run_campaign(
             continue
 
         attachment_path = message.resolve_attachment(recipient)
-        file_id = None
-        if attachment_path is not None:
-            file_id = message._file_ids.get(attachment_path)
-            if file_id is None:
-                file_id = client.upload_file(attachment_path, message.attachment_name)
-                message._file_ids[attachment_path] = file_id
-                logger.info("uploaded %s -> file_id=%s", attachment_path.name, file_id)
 
         try:
+            file_id = None
+            if attachment_path is not None:
+                # Inside the try: a failed upload is this recipient's failure to
+                # record, not an exception that escapes the run. Letting it
+                # propagate took down the whole batch — a 500 from the panel's
+                # test send, and a run stuck at "failed" mid-send for a real one.
+                file_id = _file_id_for(client, message, attachment_path)
             message_id = client.send_message(recipient.phone, text, file_id)
             ledger.record(recipient.phone, "sent", message_id)
             result.sent += 1

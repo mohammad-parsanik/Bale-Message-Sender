@@ -20,6 +20,7 @@ _DEFAULTS = {
     "max_retries": "3",
     "retry_delay": "5",
     "request_timeout": "30",
+    "upload_timeout": "300",
 }
 
 
@@ -63,5 +64,6 @@ def load_core_settings(db: Session, web_config: WebConfig) -> Settings:
         max_retries=int(float(values["max_retries"])),
         retry_delay=float(values["retry_delay"]),
         request_timeout=float(values["request_timeout"]),
+        upload_timeout=float(values["upload_timeout"]),
         test_numbers=test_numbers,
     )

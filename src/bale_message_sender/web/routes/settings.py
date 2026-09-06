@@ -27,6 +27,7 @@ _PLAIN_KEYS = (
     "max_retries",
     "retry_delay",
     "request_timeout",
+    "upload_timeout",
 )
 _SECRET_KEYS = ("api_key",)
 
@@ -36,6 +37,7 @@ _DEFAULTS = {
     "max_retries": "3",
     "retry_delay": "5",
     "request_timeout": "30",
+    "upload_timeout": "300",
 }
 
 
@@ -46,6 +48,7 @@ class SettingsOut(BaseModel):
     max_retries: str
     retry_delay: str
     request_timeout: str
+    upload_timeout: str
     has_api_key: bool
 
 
@@ -57,6 +60,7 @@ class SettingsIn(BaseModel):
     max_retries: str | None = None
     retry_delay: str | None = None
     request_timeout: str | None = None
+    upload_timeout: str | None = None
 
 
 @router.get("", response_model=SettingsOut)
