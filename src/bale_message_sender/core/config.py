@@ -23,6 +23,10 @@ class Settings:
     max_retries: int = 3
     retry_delay: float = 5.0
     request_timeout: float = 30.0
+    #: Separate, much longer timeout for upload_file: an attachment is a whole
+    #: file rather than a small JSON body, and 30s is not enough to push a
+    #: video over a normal uplink.
+    upload_timeout: float = 300.0
     #: Numbers a real send always goes to first, as a sanity check. See BALE_TEST_NUMBERS.
     test_numbers: tuple[str, ...] = ()
 
@@ -82,5 +86,6 @@ def load_settings() -> Settings:
         max_retries=int(_number("BALE_MAX_RETRIES", 3)),
         retry_delay=_number("BALE_RETRY_DELAY", 5.0),
         request_timeout=_number("BALE_REQUEST_TIMEOUT", 30.0),
+        upload_timeout=_number("BALE_UPLOAD_TIMEOUT", 300.0),
         test_numbers=_test_numbers("BALE_TEST_NUMBERS"),
     )

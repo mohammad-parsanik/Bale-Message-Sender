@@ -160,7 +160,8 @@ must never be committed.
 | `BALE_SEND_RATE_PER_SEC` | `5` | Outbound rate limit |
 | `BALE_MAX_RETRIES` | `3` | Attempts per request |
 | `BALE_RETRY_DELAY` | `5` | Base backoff seconds (linear) |
-| `BALE_REQUEST_TIMEOUT` | `30` | Per-request timeout |
+| `BALE_REQUEST_TIMEOUT` | `30` | Per-request timeout, for sending a message |
+| `BALE_UPLOAD_TIMEOUT` | `300` | Timeout for uploading an attachment — a whole file, so far longer than the above |
 | `BALE_TEST_NUMBERS` | — | Comma-separated numbers messaged first on every `--execute` run |
 
 ## Handling recipient data

@@ -31,9 +31,7 @@ def people():
 
 def test_dry_run_sends_nothing(tmp_path, people):
     client = FakeClient()
-    result = run_campaign(
-        client, people, Message("hi"), Ledger(tmp_path / "l.jsonl"), dry_run=True
-    )
+    result = run_campaign(client, people, Message("hi"), Ledger(tmp_path / "l.jsonl"), dry_run=True)
     assert client.sent == []
     assert result.sent == 2
 
@@ -169,3 +167,64 @@ def test_resume_skips_only_the_occurrences_already_delivered(tmp_path):
     done = run_campaign(again, people, Message("hi $name"), Ledger(path), dry_run=False)
     assert again.sent == []
     assert done.skipped == 3
+
+
+class FailingUploadClient(FakeClient):
+    """Uploads always fail, the way a rejected or unreachable file does."""
+
+    def upload_file(self, path, filename=None):
+        self.uploads += 1
+        raise BaleError('400: "Failed to Parse Request"')
+
+
+def test_failed_upload_is_recorded_not_raised(tmp_path, people):
+    """A broken attachment must fail its recipients, not the whole run.
+
+    The upload used to sit outside run_campaign's except, so one bad upload
+    escaped as an unhandled exception — a 500 from the panel's test send, and
+    a real run marked "failed" mid-batch with nothing in the ledger.
+    """
+    attachment = tmp_path / "clip.mp4"
+    attachment.write_bytes(b"video")
+    client = FailingUploadClient()
+
+    result = run_campaign(
+        client,
+        people,
+        Message("hi", attachment=attachment),
+        Ledger(tmp_path / "l.jsonl"),
+        dry_run=False,
+    )
+
+    assert client.sent == []
+    assert (result.sent, result.failed) == (0, 2)
+    # Attempted once for the shared file, not once per recipient.
+    assert client.uploads == 1
+
+    ledger_lines = (tmp_path / "l.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(ledger_lines) == 2
+    assert all("Failed to Parse Request" in line for line in ledger_lines)
+
+
+def test_one_bad_attachment_does_not_block_the_other_recipients(tmp_path, people):
+    """Specialized mode: each recipient has its own file, so only the one with
+    the broken file fails."""
+    good = tmp_path / "good.pdf"
+    good.write_bytes(b"pdf")
+    missing = tmp_path / "gone.pdf"  # never created
+
+    class PickyClient(FakeClient):
+        def upload_file(self, path, filename=None):
+            self.uploads += 1
+            if not path.is_file():
+                raise BaleError(f"no such file: {path}")
+            return "file-1"
+
+    client = PickyClient()
+    files = {people[0].phone: missing, people[1].phone: good}
+    message = Message("hi", attachment_resolver=lambda r: files[r.phone])
+
+    result = run_campaign(client, people, message, Ledger(tmp_path / "l.jsonl"), dry_run=False)
+
+    assert [phone for phone, _ in client.sent] == [people[1].phone]
+    assert (result.sent, result.failed) == (1, 1)
